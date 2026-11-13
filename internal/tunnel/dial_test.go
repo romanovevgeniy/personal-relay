@@ -2,8 +2,10 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
+	"time"
 )
 
 func TestPublicIPPolicy(t *testing.T) {
@@ -16,6 +18,64 @@ func TestPublicIPPolicy(t *testing.T) {
 		if !publicIP(net.ParseIP(ip)) {
 			t.Errorf("rejected public IP %s", ip)
 		}
+	}
+}
+
+func TestDialFallsBackWhenFirstIPStalls(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	var attempted []string
+	conn, err := dialResolved(ctx, "api.anthropic.com:443", func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("2606:4700:4700::1111")}, {IP: net.ParseIP("1.1.1.1")}}, nil
+	}, func(attempt context.Context, _, addr string) (net.Conn, error) {
+		attempted = append(attempted, addr)
+		if len(attempted) == 1 {
+			<-attempt.Done()
+			return nil, attempt.Err()
+		}
+		return a, nil
+	})
+	if err != nil {
+		t.Fatalf("healthy fallback not attempted: %v, calls=%v", err, attempted)
+	}
+	defer conn.Close()
+	if len(attempted) != 2 || attempted[1] != "1.1.1.1:443" {
+		t.Fatalf("wrong pinned fallback: %v", attempted)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("fallback consumed entire shared deadline")
+	}
+}
+
+func TestDialStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls int
+	_, err := dialResolved(ctx, "api.anthropic.com:443", func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}, {IP: net.ParseIP("1.1.1.1")}}, nil
+	}, func(attempt context.Context, _, _ string) (net.Conn, error) {
+		calls++
+		cancel()
+		<-attempt.Done()
+		return nil, attempt.Err()
+	})
+	if err == nil || calls != 1 {
+		t.Fatalf("canceled dial continued: calls=%d err=%v", calls, err)
+	}
+}
+
+func TestDialExhaustsCheckedAddresses(t *testing.T) {
+	var calls int
+	_, err := dialResolved(context.Background(), "api.anthropic.com:443", func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}, {IP: net.ParseIP("1.1.1.1")}}, nil
+	}, func(context.Context, string, string) (net.Conn, error) {
+		calls++
+		return nil, errors.New("connection refused")
+	})
+	if err == nil || calls != 2 {
+		t.Fatalf("incorrect exhaustion: calls=%d err=%v", calls, err)
 	}
 }
 

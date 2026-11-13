@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"time"
 )
 
 var blockedPrefixes = func() []netip.Prefix {
@@ -57,13 +58,24 @@ func dialResolved(ctx context.Context, dest string, resolve func(context.Context
 		}
 	}
 	// Connect only to the IPs already checked, never to a hostname that could rebind.
-	for _, ip := range ips {
-		c, err := dial(ctx, "tcp", net.JoinHostPort(ip.IP.String(), port))
+	for i, ip := range ips {
+		if ctx.Err() != nil {
+			break
+		}
+		// Reserve a share of the remaining time for each checked address.
+		// Dialing a numeric IP bypasses net.Dialer's hostname fallback.
+		budget := 10 * time.Second
+		if deadline, ok := ctx.Deadline(); ok {
+			budget = time.Until(deadline) / time.Duration(len(ips)-i)
+		}
+		attempt, cancel := context.WithTimeout(ctx, budget)
+		c, err := dial(attempt, "tcp", net.JoinHostPort(ip.IP.String(), port))
+		cancel()
 		if err == nil {
 			return c, nil
 		}
-		if ctx.Err() != nil {
-			break
+		if c != nil {
+			c.Close()
 		}
 	}
 	return nil, errors.New("connection unavailable")
