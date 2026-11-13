@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -300,5 +301,58 @@ func TestUnknownLengthBodyLimitedBeforeUpstream(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 413 || called.Load() {
 		t.Fatal("oversize body reached upstream")
+	}
+}
+
+func TestRequestOutcomeBeforeCleanup(t *testing.T) {
+	for _, kind := range []string{"success", "client_cancel", "timeout"} {
+		t.Run(kind, func(t *testing.T) {
+			var logs synchronizedBuffer
+			o := options()
+			o.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			o.RequestTimeout = 20 * time.Millisecond
+			parent, cancelParent := context.WithCancel(context.Background())
+			defer cancelParent()
+			var upstreamCtx context.Context
+			u, _ := url.Parse("http://local-fixture")
+			h, err := newGateway(o, u, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				upstreamCtx = r.Context()
+				switch kind {
+				case "client_cancel":
+					cancelParent()
+					return nil, r.Context().Err()
+				case "timeout":
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				}
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest("POST", "/v1/messages", strings.NewReader("{}")).WithContext(parent)
+			r.Header = auth()
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			var entry struct {
+				Aborted bool `json:"aborted"`
+				Status  int  `json:"status"`
+			}
+			if err := json.Unmarshal([]byte(logs.String()), &entry); err != nil {
+				t.Fatal(err)
+			}
+			if entry.Aborted != (kind != "success") {
+				t.Fatalf("incorrect outcome: %s", logs.String())
+			}
+			if kind == "success" && entry.Status != 200 {
+				t.Fatal("success status changed")
+			}
+			if kind == "timeout" && entry.Status != 504 {
+				t.Fatal("timeout status changed")
+			}
+			if upstreamCtx == nil || upstreamCtx.Err() == nil {
+				t.Fatal("request context was not released")
+			}
+		})
 	}
 }

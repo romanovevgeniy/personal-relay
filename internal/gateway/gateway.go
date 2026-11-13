@@ -83,9 +83,16 @@ func newGateway(o Options, target *url.URL, transport http.RoundTripper) (http.H
 		id := requestID()
 		rec := &recorder{ResponseWriter: w}
 		route := routeMethod(r)
+		var release context.CancelFunc
 		defer func() {
 			p := recover()
-			o.Logger.Info("request", "id", id, "method", safeMethod(r.Method), "route", routeLabel(r), "status", rec.status, "duration_ms", time.Since(start).Milliseconds(), "aborted", p != nil || r.Context().Err() != nil)
+			// Observe the completed operation before canceling its context for
+			// cleanup; our own cleanup is not a client disconnect or timeout.
+			aborted := p != nil || r.Context().Err() != nil
+			if release != nil {
+				release()
+			}
+			o.Logger.Info("request", "id", id, "method", safeMethod(r.Method), "route", routeLabel(r), "status", rec.status, "duration_ms", time.Since(start).Milliseconds(), "aborted", aborted)
 			if p != nil {
 				panic(p)
 			}
@@ -113,7 +120,7 @@ func newGateway(o Options, target *url.URL, transport http.RoundTripper) (http.H
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), o.RequestTimeout)
-		defer cancel()
+		release = cancel
 		r = r.WithContext(ctx)
 		rc := http.NewResponseController(rec)
 		defer rc.SetWriteDeadline(time.Time{})
