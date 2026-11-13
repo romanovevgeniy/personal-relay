@@ -11,6 +11,7 @@ import (
 // Config contains only server-side settings; never log its value.
 type Config struct {
 	Mode, APIKey, GatewayToken, TunnelToken, ListenAddr, TunnelAddr string
+	TunnelPolicy                                                    string
 	MaxBodyBytes                                                    int64
 	MaxConcurrent                                                   int
 	RequestTimeout, HeaderTimeout                                   time.Duration
@@ -30,6 +31,10 @@ func Load(getenv func(string) string) (Config, error) {
 	c.APIKey = getenv("ANTHROPIC_API_KEY")
 	c.GatewayToken = getenv("GATEWAY_TOKEN")
 	c.TunnelToken = getenv("TUNNEL_TOKEN")
+	c.TunnelPolicy = getenv("TUNNEL_POLICY")
+	if c.TunnelPolicy != "" && c.TunnelPolicy != "allowlist" && c.TunnelPolicy != "public-https" {
+		return c, fmt.Errorf("TUNNEL_POLICY must be allowlist or public-https")
+	}
 	if c.APIEnabled() {
 		if !safeSecret(c.APIKey, 1) {
 			return c, fmt.Errorf("ANTHROPIC_API_KEY is missing or invalid")
@@ -47,6 +52,13 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		if _, _, err := net.SplitHostPort(*dst); err != nil {
 			return c, fmt.Errorf("%s must be host:port", name)
+		}
+	}
+	if c.TunnelEnabled() && c.TunnelPolicy == "public-https" && getenv("RELAY_DEPLOYMENT") != "container" {
+		host, _, _ := net.SplitHostPort(c.TunnelAddr)
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return c, fmt.Errorf("public-https requires a loopback tunnel listener")
 		}
 	}
 	// Compose publishes fixed internal ports and reaches the process through

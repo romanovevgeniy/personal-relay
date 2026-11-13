@@ -39,11 +39,19 @@ func publicIP(ip net.IP) bool {
 
 func dialPublic(ctx context.Context, dest string) (net.Conn, error) {
 	d := &net.Dialer{}
-	return dialResolved(ctx, dest, net.DefaultResolver.LookupIPAddr, d.DialContext)
+	return dialResolvedPolicy(ctx, dest, "", net.DefaultResolver.LookupIPAddr, d.DialContext)
 }
 
+func dialPublicPolicy(ctx context.Context, dest, policy string) (net.Conn, error) {
+	d := &net.Dialer{}
+	return dialResolvedPolicy(ctx, dest, policy, net.DefaultResolver.LookupIPAddr, d.DialContext)
+}
 func dialResolved(ctx context.Context, dest string, resolve func(context.Context, string) ([]net.IPAddr, error), dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
-	allowed, ok := destination(dest)
+	return dialResolvedPolicy(ctx, dest, "", resolve, dial)
+}
+
+func dialResolvedPolicy(ctx context.Context, dest, policy string, resolve func(context.Context, string) ([]net.IPAddr, error), dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	allowed, ok := destinationPolicy(dest, policy)
 	if !ok {
 		return nil, errors.New("destination not allowed")
 	}

@@ -252,3 +252,18 @@ func TestTCPHalfCloseAllowsUpstreamReply(t *testing.T) {
 		t.Fatal("finished half-close retained slot")
 	}
 }
+
+func TestPublicHTTPSDestinationPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		dest string
+		want bool
+	}{{"example.org:443", true}, {"127.0.0.1:443", false}, {"bad..example:443", false}, {"example.org:80", false}, {"localhost:443", false}} {
+		_, got := destinationPolicy(tc.dest, "public-https")
+		if got != tc.want {
+			t.Errorf("%s: got %v", tc.dest, got)
+		}
+	}
+	if _, ok := destinationPolicy("example.org:443", ""); ok {
+		t.Fatal("default policy broadened")
+	}
+}

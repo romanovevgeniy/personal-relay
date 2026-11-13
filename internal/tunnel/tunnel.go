@@ -17,6 +17,7 @@ import (
 
 type Options struct {
 	Token         string
+	Policy        string
 	MaxConcurrent int
 	Lifetime      time.Duration
 }
@@ -31,7 +32,12 @@ type Proxy struct {
 	closed      bool
 }
 
-func New(o Options) (*Proxy, error) { return newProxy(o, dialPublic) }
+func New(o Options) (*Proxy, error) {
+	if o.Policy != "" && o.Policy != "allowlist" && o.Policy != "public-https" {
+		return nil, errors.New("invalid tunnel policy")
+	}
+	return newProxy(o, func(ctx context.Context, dest string) (net.Conn, error) { return dialPublicPolicy(ctx, dest, o.Policy) })
+}
 func newProxy(o Options, dial func(context.Context, string) (net.Conn, error)) (*Proxy, error) {
 	if o.Token == "" || o.MaxConcurrent <= 0 || o.Lifetime <= 0 {
 		return nil, errors.New("invalid tunnel options")
@@ -56,7 +62,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "CONNECT required", 405)
 		return
 	}
-	dest, ok := destination(r.Host)
+	dest, ok := destinationPolicy(r.Host, p.opts.Policy)
 	if !ok || r.URL.Host != r.Host {
 		http.Error(w, "destination not allowed", 403)
 		return
@@ -185,4 +191,31 @@ func destination(raw string) (string, bool) {
 		return net.JoinHostPort(host, "443"), true
 	}
 	return "", false
+}
+
+// destinationPolicy accepts only DNS names, never literal IP addresses.
+func destinationPolicy(raw, policy string) (string, bool) {
+	if policy != "public-https" {
+		return destination(raw)
+	}
+	host, port, err := net.SplitHostPort(raw)
+	if err != nil || port != "443" || len(host) > 253 || net.ParseIP(host) != nil {
+		return "", false
+	}
+	host = strings.ToLower(host)
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return "", false
+	}
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return "", false
+			}
+		}
+	}
+	return net.JoinHostPort(host, port), true
 }

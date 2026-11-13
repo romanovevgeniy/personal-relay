@@ -96,7 +96,7 @@ func serve(ctx context.Context, c config.Config, api, tun net.Listener, logger *
 	var p *tunnel.Proxy
 	if tun != nil {
 		var err error
-		p, err = tunnel.New(tunnel.Options{Token: c.TunnelToken, MaxConcurrent: c.MaxConcurrent, Lifetime: c.RequestTimeout})
+		p, err = tunnel.New(tunnel.Options{Token: c.TunnelToken, Policy: c.TunnelPolicy, MaxConcurrent: c.MaxConcurrent, Lifetime: c.RequestTimeout})
 		if err != nil {
 			return err
 		}

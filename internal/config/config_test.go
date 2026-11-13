@@ -74,3 +74,15 @@ func TestStandaloneCustomListenersRemainSupported(t *testing.T) {
 		t.Fatal("standalone listener changed")
 	}
 }
+
+func TestPublicHTTPSRequiresLoopbackOrContainer(t *testing.T) {
+	env := map[string]string{"MODE": "subscription", "TUNNEL_TOKEN": strings.Repeat("a", 64), "TUNNEL_POLICY": "public-https"}
+	get := func(k string) string { return env[k] }
+	if _, err := Load(get); err == nil {
+		t.Fatal("public HTTPS policy exposed on wildcard")
+	}
+	env["TUNNEL_ADDR"] = "127.0.0.1:8081"
+	if _, err := Load(get); err != nil {
+		t.Fatal(err)
+	}
+}
