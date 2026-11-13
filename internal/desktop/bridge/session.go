@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -149,7 +150,8 @@ func (s *Session) accept() {
 }
 func (s *Session) handle(c net.Conn) {
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(5 * time.Second))
+	deadline := time.Now().Add(5 * time.Second)
+	c.SetDeadline(deadline)
 	r := bufio.NewReaderSize(c, 1024)
 	line, err := r.ReadSlice('\n')
 	if err != nil || len(line) > 1024 {
@@ -162,9 +164,42 @@ func (s *Session) handle(c net.Conn) {
 		c.Write([]byte{0})
 		return
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	ctx, cancel := context.WithDeadline(s.ctx, deadline)
 	defer cancel()
+	// A pending Open sends no application data until its acknowledgement. Read
+	// ahead so a peer FIN cancels the dial promptly; retain any pipelined bytes.
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	reads := make(chan readResult, 1)
+	dialFinished := make(chan struct{})
+	go func() {
+		var data []byte
+		buf := make([]byte, 1024)
+		for {
+			if len(data) == len(buf) {
+				<-dialFinished
+				reads <- readResult{data, nil}
+				return
+			}
+			n, e := r.Read(buf[len(data):])
+			data = append(data, buf[len(data):len(data)+n]...)
+			if e != nil {
+				if ne, ok := e.(net.Error); !ok || !ne.Timeout() {
+					cancel()
+				}
+				reads <- readResult{data, e}
+				return
+			}
+		}
+	}()
 	up, err := s.dial(ctx, req)
+	close(dialFinished)
+	// Stop the read-ahead goroutine before transferring ownership to relay.
+	c.SetReadDeadline(time.Now())
+	read := <-reads
+	c.SetReadDeadline(deadline)
 	if err != nil || up == nil {
 		c.Write([]byte{0})
 		return
@@ -173,13 +208,18 @@ func (s *Session) handle(c net.Conn) {
 	if ctx.Err() != nil {
 		return
 	}
+	if read.err != nil {
+		if ne, ok := read.err.(net.Error); !ok || !ne.Timeout() {
+			return
+		}
+	}
 	if _, err = c.Write([]byte{1}); err != nil {
 		return
 	}
 	c.SetDeadline(time.Time{})
 	stop := context.AfterFunc(s.ctx, func() { c.Close(); up.Close() })
 	defer stop()
-	relay(c, up, r)
+	relay(c, up, io.MultiReader(bytes.NewReader(read.data), r))
 }
 func relay(a, b net.Conn, fromA io.Reader) {
 	done := make(chan error, 2)
@@ -198,6 +238,8 @@ func relay(a, b net.Conn, fromA io.Reader) {
 	go copySide(a, b)
 	for range 2 {
 		if <-done != nil {
+			a.SetDeadline(time.Now())
+			b.SetDeadline(time.Now())
 			a.Close()
 			b.Close()
 		}
