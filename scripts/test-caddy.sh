@@ -22,6 +22,24 @@ for ((i=0;i<50;i++)); do
 done
 [[ $READY = 1 ]] || { docker logs "$CADDY";exit 1; }
 FAIL=0
+# Compare the effective proxy budget, not Caddyfile source text. A finite
+# six-minute Caddy deadline contradicts accepted longer Go header budgets.
+docker exec "$CADDY" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile > "$WORK/config.json" 2>/dev/null
+python3 - "$WORK/config.json" <<'PY' || FAIL=1
+import json, sys
+config = json.load(open(sys.argv[1]))
+def walk(value):
+    if isinstance(value, dict):
+        if value.get("handler") == "reverse_proxy":
+            timeout = value.get("transport", {}).get("response_header_timeout", 0)
+            assert timeout == 0, "Caddy overrides the Go-owned response-header budget"
+        for child in value.values():
+            walk(child)
+    elif isinstance(value, list):
+        for child in value:
+            walk(child)
+walk(config)
+PY
 curl --noproxy '*' -sS -N --max-time 0.5 -H 'Host: localhost' "$BASE/sse" > "$WORK/stream" 2>/dev/null || true
 grep -F 'event: ping' "$WORK/stream" >/dev/null || { echo 'FAIL: SSE not delivered before EOF'; FAIL=1; }
 CANCELED=0

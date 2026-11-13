@@ -7,6 +7,8 @@ services:
     env_file:
       - path: ../.env
         format: raw
+    environment:
+      RELAY_DEPLOYMENT: container
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

@@ -18,7 +18,7 @@ TOKEN=$(printf '%064d' 0)
 for mode in api subscription both; do
  CURRENT="$ID-$mode"
  docker run --detach --name "$CURRENT" --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-   -e MODE="$mode" -e ANTHROPIC_API_KEY=dummy-upstream-key -e GATEWAY_TOKEN="$TOKEN" -e TUNNEL_TOKEN="$TOKEN" \
+   -e MODE="$mode" -e RELAY_DEPLOYMENT=container -e ANTHROPIC_API_KEY=dummy-upstream-key -e GATEWAY_TOKEN="$TOKEN" -e TUNNEL_TOKEN="$TOKEN" \
    -p 127.0.0.1::8080 -p 127.0.0.1::8081 personal-relay:local >/dev/null
  READY=0
  for ((i=0;i<30;i++));do if docker exec "$CURRENT" relay healthcheck >/dev/null 2>&1;then READY=1;break;fi;sleep 0.1;done
@@ -41,6 +41,21 @@ for mode in api subscription both; do
  docker rm "$CURRENT" >/dev/null;CURRENT=''
 done
 
+# Incompatible bind settings must fail at startup, rather than becoming
+# healthy on a port that Compose/Caddy never reaches.
+for mode in api subscription;do
+ CURRENT="$ID-invalid-$mode"
+ docker run --detach --name "$CURRENT" -e MODE="$mode" -e RELAY_DEPLOYMENT=container \
+   -e ANTHROPIC_API_KEY=dummy-upstream-key -e GATEWAY_TOKEN="$TOKEN" -e TUNNEL_TOKEN="$TOKEN" \
+   -e LISTEN_ADDR=:8090 -e TUNNEL_ADDR=:8091 personal-relay:local >/dev/null
+ for ((i=0;i<30;i++));do
+  [[ $(docker inspect --format '{{.State.Running}}' "$CURRENT") = false ]] && break
+  sleep 0.1
+ done
+ [[ $(docker inspect --format '{{.State.Running}}:{{.State.ExitCode}}' "$CURRENT") = false:1 ]] || { echo 'FAIL: incompatible container bind accepted';exit 1; }
+ docker rm "$CURRENT" >/dev/null;CURRENT=''
+done
+
 # Exercise the actual installer and Compose, not fake Docker. Archive is an
 # explicit allowlist of source files; no working-tree credentials are copied.
 bash "$ROOT/scripts/package.sh" >/dev/null
@@ -50,5 +65,6 @@ COMPOSE_PROJECT_NAME="$ID" bash "$WORK/install.sh" --non-interactive --mode subs
 CID=$(docker compose -p "$ID" --env-file "$WORK/.deploy.env" -f "$WORK/deploy/compose.yaml" \
   -f "$WORK/deploy/compose.subscription.yaml" ps --quiet relay)
 [[ -n $CID && $(docker inspect --format '{{.State.Health.Status}}' "$CID") = healthy ]] || { echo 'FAIL: installer container not healthy';exit 1; }
+docker exec "$CID" sh -c 'test "$RELAY_DEPLOYMENT" = container'
 docker exec "$CID" relay healthcheck
 echo 'PASS: containers api/subscription/both, auth, nonroot/read-only, shutdown and real installer'

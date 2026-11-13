@@ -49,6 +49,20 @@ func Load(getenv func(string) string) (Config, error) {
 			return c, fmt.Errorf("%s must be host:port", name)
 		}
 	}
+	// Compose publishes fixed internal ports and reaches the process through
+	// its container interface. Reject healthy-but-unreachable deployments.
+	switch getenv("RELAY_DEPLOYMENT") {
+	case "", "standalone":
+	case "container":
+		if c.APIEnabled() && c.ListenAddr != ":8080" {
+			return c, fmt.Errorf("LISTEN_ADDR must be :8080 in container deployment")
+		}
+		if c.TunnelEnabled() && c.TunnelAddr != ":8081" {
+			return c, fmt.Errorf("TUNNEL_ADDR must be :8081 in container deployment")
+		}
+	default:
+		return c, fmt.Errorf("RELAY_DEPLOYMENT must be standalone or container")
+	}
 	if v := getenv("MAX_REQUEST_BYTES"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 1 || n > 1<<30 {

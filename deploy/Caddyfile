@@ -11,8 +11,7 @@
 {$GATEWAY_DOMAIN} {
   reverse_proxy relay:8080 {
     # SSE flushes immediately by content type. Preserve client cancellation.
-    transport http {
-      response_header_timeout 6m
-    }
+    # Go owns the header/total request budgets; do not impose a second,
+    # potentially shorter, response_header_timeout here.
   }
 }
