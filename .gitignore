@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+dist/
+/relay
+.superpowers/
+.worktrees/
+.DS_Store
+.deploy.env
+.client-*.env
+.install.lock/
+*.log
