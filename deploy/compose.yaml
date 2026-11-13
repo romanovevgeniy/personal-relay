@@ -1,0 +1,22 @@
+name: personal-relay
+services:
+  relay:
+    build:
+      context: ..
+    image: personal-relay:local
+    env_file:
+      - path: ../.env
+        format: raw
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 35s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    networks: [relay]
+networks:
+  relay:

@@ -1,0 +1,5 @@
+# Optional local API-only testing, without Caddy or a domain.
+services:
+  relay:
+    ports:
+      - '127.0.0.1:8080:8080'

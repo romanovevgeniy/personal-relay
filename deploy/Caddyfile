@@ -1,0 +1,18 @@
+{
+  log default {
+    format filter {
+      wrap json
+      request delete
+      resp_headers delete
+    }
+  }
+}
+
+{$GATEWAY_DOMAIN} {
+  reverse_proxy relay:8080 {
+    # SSE flushes immediately by content type. Preserve client cancellation.
+    transport http {
+      response_header_timeout 6m
+    }
+  }
+}
