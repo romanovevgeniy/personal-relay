@@ -100,10 +100,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.connections[up] = struct{}{}
 	p.mu.Unlock()
 	defer func() { p.mu.Lock(); delete(p.connections, c); delete(p.connections, up); p.mu.Unlock() }()
-	deadline := time.Now().Add(p.opts.Lifetime)
+	// After hijacking, net/http's reader can cancel the request context on
+	// a normal client half-close. The tunnel now owns its connections; only
+	// its lifetime and Proxy.Close should cancel the remaining reply.
+	deadline, _ := ctx.Deadline()
+	tunnelCtx, cancelTunnel := context.WithDeadline(p.ctx, deadline)
+	defer cancelTunnel()
 	c.SetDeadline(deadline)
 	up.SetDeadline(deadline)
-	stopConn := context.AfterFunc(ctx, func() { c.Close(); up.Close() })
+	stopConn := context.AfterFunc(tunnelCtx, func() { c.Close(); up.Close() })
 	defer stopConn()
 	if _, err = buffer.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
@@ -111,27 +116,31 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err = buffer.Flush(); err != nil {
 		return
 	}
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(up, buffer); closeWrite(up); done <- struct{}{} }()
-	go func() { io.Copy(c, up); closeWrite(c); done <- struct{}{} }()
-	<-done
-	// A full close/error must unblock the other direction as well. TCP half-closes
-	// are handled by closeWrite; the lifetime still bounds a silent peer.
-	select {
-	case <-done:
-	case <-ctx.Done():
-		c.Close()
-		up.Close()
-		<-done
+	done := make(chan error, 2)
+	copyDirection := func(dst net.Conn, src io.Reader) {
+		_, err := io.Copy(dst, src)
+		if err == nil {
+			err = closeWrite(dst)
+		}
+		done <- err
+	}
+	go copyDirection(up, buffer)
+	go copyDirection(c, up)
+	for range 2 {
+		if err := <-done; err != nil {
+			// A reset or copy failure is not a graceful half-close: unblock
+			// the other copier and wait for both before releasing the slot.
+			c.Close()
+			up.Close()
+		}
 	}
 }
 
-func closeWrite(c net.Conn) {
+func closeWrite(c net.Conn) error {
 	if half, ok := c.(interface{ CloseWrite() error }); ok {
-		_ = half.CloseWrite()
-	} else {
-		_ = c.Close()
+		return half.CloseWrite()
 	}
+	return c.Close()
 }
 
 func (p *Proxy) Close() {

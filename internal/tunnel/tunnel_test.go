@@ -155,3 +155,100 @@ func TestDuplicateProxyAuthRejected(t *testing.T) {
 		t.Fatal("accepted ambiguous credentials")
 	}
 }
+
+func TestTCPResetReleasesTunnelSlot(t *testing.T) {
+	for _, side := range []string{"client", "upstream"} {
+		t.Run(side, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			accepted := make(chan *net.TCPConn, 1)
+			go func() {
+				c, err := listener.Accept()
+				if err == nil {
+					accepted <- c.(*net.TCPConn)
+				}
+			}()
+			p, addr := newServer(t, 1, 5*time.Second, func(ctx context.Context, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
+			})
+			client, _, status := connect(t, addr, "CONNECT", "api.anthropic.com:443", credential(), "")
+			if status != 200 {
+				t.Fatal(status)
+			}
+			var upstream *net.TCPConn
+			select {
+			case upstream = <-accepted:
+			case <-time.After(time.Second):
+				t.Fatal("upstream not accepted")
+			}
+			defer upstream.Close()
+			peer := client.(*net.TCPConn)
+			if side == "upstream" {
+				peer = upstream
+			}
+			peer.SetLinger(0)
+			peer.Close()
+			deadline := time.Now().Add(time.Second)
+			for len(p.slots) != 0 && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			if len(p.slots) != 0 {
+				t.Fatal("reset retained tunnel slot instead of closing both sides")
+			}
+		})
+	}
+}
+
+func TestTCPHalfCloseAllowsUpstreamReply(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	result := make(chan string, 1)
+	go func() {
+		c, err := listener.Accept()
+		if err != nil {
+			result <- "accept failed"
+			return
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(2 * time.Second))
+		b, err := io.ReadAll(c)
+		if err != nil {
+			result <- "read failed"
+			return
+		}
+		io.WriteString(c, "upstream reply")
+		result <- string(b)
+	}()
+	p, addr := newServer(t, 1, 5*time.Second, func(ctx context.Context, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
+	})
+	client, reader, status := connect(t, addr, "CONNECT", "api.anthropic.com:443", credential(), "")
+	if status != 200 {
+		t.Fatal(status)
+	}
+	io.WriteString(client, "client request")
+	client.(*net.TCPConn).CloseWrite()
+	b, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "upstream reply" {
+		t.Fatalf("reply truncated: %q", b)
+	}
+	if got := <-result; got != "client request" {
+		t.Fatalf("request changed: %s", got)
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(p.slots) != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if len(p.slots) != 0 {
+		t.Fatal("finished half-close retained slot")
+	}
+}
