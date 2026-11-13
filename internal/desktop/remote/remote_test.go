@@ -8,13 +8,17 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"personal-relay/internal/desktop/bridge"
+	"strings"
 	"testing"
 	"time"
 )
@@ -192,5 +196,325 @@ func TestDeadlineConnUnblocksRead(t *testing.T) {
 	_, err := c.Read(make([]byte, 1))
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("deadline: %v", err)
+	}
+}
+
+func TestAPIClosingClientClosesWaitingUpstream(t *testing.T) {
+	client, local := net.Pipe()
+	upstream, server := net.Pipe()
+	defer server.Close()
+	go proxyAPI(local, upstream, "gateway")
+	readRequest := make(chan struct{})
+	go func() {
+		req, e := http.ReadRequest(bufio.NewReader(server))
+		if e == nil {
+			io.Copy(io.Discard, req.Body)
+			req.Body.Close()
+		}
+		close(readRequest)
+	}()
+	go io.WriteString(client, "GET /v1/messages HTTP/1.1\r\nHost: relay\r\n\r\n")
+	select {
+	case <-readRequest:
+	case <-time.After(time.Second):
+		t.Fatal("request not forwarded")
+	}
+	client.Close()
+	server.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	_, err := server.Read(make([]byte, 1))
+	if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("upstream connection left open")
+	}
+}
+
+func TestClearingDeadlinePreventsStaleTimer(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	c := &deadlineConn{Conn: a}
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(time.Hour))
+	c.mu.Lock()
+	generation := c.readGeneration
+	c.mu.Unlock()
+	c.SetReadDeadline(time.Time{})
+	// Model an already-running callback that acquired the lock after the reset.
+	c.expire(&c.readGeneration, generation)
+	ch := make(chan error, 1)
+	go func() { _, e := c.Write([]byte("x")); ch <- e }()
+	b.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := b.Read(make([]byte, 1)); err != nil {
+		t.Fatalf("stale timer closed connection: %v", err)
+	}
+	if err := <-ch; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCanceledOpenClosesSSHTransport(t *testing.T) {
+	for _, kind := range []string{"session", "dial"} {
+		t.Run(kind, func(t *testing.T) {
+			_, priv, _ := ed25519.GenerateKey(rand.Reader)
+			signer, _ := ssh.NewSignerFromKey(priv)
+			cfg := &ssh.ServerConfig{NoClientAuth: true}
+			cfg.AddHostKey(signer)
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			opened := make(chan struct{})
+			closed := make(chan struct{})
+			go func() {
+				raw, e := ln.Accept()
+				if e != nil {
+					return
+				}
+				s, ch, req, e := ssh.NewServerConn(raw, cfg)
+				if e != nil {
+					return
+				}
+				go ssh.DiscardRequests(req)
+				go func() {
+					if _, ok := <-ch; ok {
+						close(opened)
+					}
+				}()
+				s.Wait()
+				close(closed)
+			}()
+			c, err := Dial(context.Background(), Credentials{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, User: "test", Fingerprint: ssh.FingerprintSHA256(signer.PublicKey())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				if kind == "session" {
+					_, err := c.newSession(ctx)
+					done <- err
+				} else {
+					_, err := c.dialContext(ctx, "127.0.0.1:1")
+					done <- err
+				}
+			}()
+			select {
+			case <-opened:
+			case <-time.After(time.Second):
+				t.Fatal("channel not opened")
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("got %v", err)
+			}
+			select {
+			case <-closed:
+			case <-time.After(300 * time.Millisecond):
+				t.Fatal("SSH transport still open after cancellation")
+			}
+		})
+	}
+}
+
+func TestProvisionCommitsOnlyAfterExternalVerification(t *testing.T) {
+	for _, healthy := range []bool{true, false} {
+		t.Run(fmt.Sprint(healthy), func(t *testing.T) {
+			_, priv, _ := ed25519.GenerateKey(rand.Reader)
+			signer, _ := ssh.NewSignerFromKey(priv)
+			cfg := &ssh.ServerConfig{NoClientAuth: true}
+			cfg.AddHostKey(signer)
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			decisions := make(chan string, 1)
+			commands := make(chan string, 2)
+			go func() {
+				raw, e := ln.Accept()
+				if e != nil {
+					return
+				}
+				s, chans, req, e := ssh.NewServerConn(raw, cfg)
+				if e != nil {
+					return
+				}
+				defer s.Close()
+				go ssh.DiscardRequests(req)
+				for next := range chans {
+					go func(n ssh.NewChannel) {
+						ch, requests, e := n.Accept()
+						if e != nil {
+							return
+						}
+						defer ch.Close()
+						if n.ChannelType() == "direct-tcpip" {
+							go ssh.DiscardRequests(requests)
+							r := bufio.NewReader(ch)
+							for {
+								line, e := r.ReadString('\n')
+								if e != nil || line == "\r\n" {
+									break
+								}
+							}
+							status := "200 OK"
+							if !healthy {
+								status = "503 Unavailable"
+							}
+							fmt.Fprintf(ch, "HTTP/1.1 %s\r\nContent-Length: 0\r\n\r\n", status)
+							return
+						}
+						for req := range requests {
+							if req.Type != "exec" {
+								req.Reply(false, nil)
+								continue
+							}
+							var msg struct{ Command string }
+							ssh.Unmarshal(req.Payload, &msg)
+							commands <- msg.Command
+							req.Reply(true, nil)
+							if strings.Contains(msg.Command, "sudo -n true") {
+								ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+								return
+							}
+							r := bufio.NewReader(ch)
+							for i := 0; i < 6; i++ {
+								if _, e := r.ReadString('\n'); e != nil {
+									decisions <- "eof"
+									return
+								}
+							}
+							ch.Stderr().Write([]byte("FAKE-SECRET-OUTPUT"))
+							io.WriteString(ch, "RELAY_READY\n")
+							decision, e := r.ReadString('\n')
+							if e != nil {
+								decisions <- "eof"
+								return
+							}
+							decisions <- strings.TrimSpace(decision)
+							ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+							return
+						}
+					}(next)
+				}
+			}()
+			c, err := Dial(context.Background(), Credentials{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, User: "test", Fingerprint: ssh.FingerprintSHA256(signer.PublicKey())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			var b bytes.Buffer
+			gz := gzip.NewWriter(&b)
+			tw := tar.NewWriter(gz)
+			tw.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0600, Size: 1})
+			tw.Write([]byte("x"))
+			tw.Close()
+			gz.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			var progress []string
+			_, err = c.Provision(ctx, Deployment{ID: "test", Mode: "subscription", TunnelToken: strings.Repeat("a", 64)}, b.Bytes(), func(s string) { progress = append(progress, s) })
+			if healthy && err != nil {
+				t.Fatalf("healthy: %v", err)
+			}
+			if !healthy && err == nil {
+				t.Fatal("unhealthy accepted")
+			}
+			select {
+			case decision := <-decisions:
+				want := "abort"
+				if healthy {
+					want = "commit"
+				}
+				if decision != want {
+					t.Fatalf("decision %q want %q", decision, want)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("missing decision")
+			}
+			close(commands)
+			for cmd := range commands {
+				if strings.Contains(cmd, strings.Repeat("a", 64)) {
+					t.Fatal("secret in command")
+				}
+			}
+			if strings.Contains(strings.Join(progress, " "), "FAKE-SECRET-OUTPUT") {
+				t.Fatal("remote output leaked")
+			}
+		})
+	}
+}
+
+func TestConnectPreservesBytesAfterResponseHeaders(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(priv)
+	cfg := &ssh.ServerConfig{NoClientAuth: true}
+	cfg.AddHostKey(signer)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	gotAuth := make(chan string, 1)
+	go func() {
+		raw, e := ln.Accept()
+		if e != nil {
+			return
+		}
+		s, chans, req, e := ssh.NewServerConn(raw, cfg)
+		if e != nil {
+			return
+		}
+		defer s.Close()
+		go ssh.DiscardRequests(req)
+		for next := range chans {
+			ch, requests, e := next.Accept()
+			if e != nil {
+				return
+			}
+			go ssh.DiscardRequests(requests)
+			r, e := http.ReadRequest(bufio.NewReader(ch))
+			if e != nil {
+				ch.Close()
+				continue
+			}
+			gotAuth <- r.Header.Get("Proxy-Authorization")
+			io.WriteString(ch, "HTTP/1.1 200 Connection Established\r\n\r\nfirst-bytes")
+			ch.Close()
+		}
+	}()
+	c, err := Dial(context.Background(), Credentials{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, User: "test", Fingerprint: ssh.FingerprintSHA256(signer.PublicKey())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	conn, err := c.DialRequest(context.Background(), Info{TunnelPort: 28081}, Deployment{ID: "test", Mode: "subscription", TunnelToken: "secret"}, bridge.Request{Kind: "connect", Target: "example.org:443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	data, err := io.ReadAll(conn)
+	if err != nil || string(data) != "first-bytes" {
+		t.Fatalf("buffered bytes %q, %v", data, err)
+	}
+	if got := <-gotAuth; got != "Basic "+base64.StdEncoding.EncodeToString([]byte("relay:secret")) {
+		t.Fatalf("unexpected proxy authentication")
+	}
+}
+
+func TestAPIClosingClientUnblocksStalledUpstreamWrite(t *testing.T) {
+	client, local := net.Pipe()
+	upstream, server := net.Pipe()
+	defer server.Close()
+	conn := &linkedConn{Conn: client, up: upstream}
+	done := make(chan struct{})
+	go func() { proxyAPI(local, upstream, "gateway"); close(done) }()
+	go io.WriteString(conn, "POST /v1/messages HTTP/1.1\r\nHost: relay\r\nContent-Length: 10\r\n\r\n0123456789")
+	time.Sleep(20 * time.Millisecond)
+	conn.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("proxy stuck writing to upstream after close")
 	}
 }

@@ -2,6 +2,7 @@ package remote
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -17,6 +18,8 @@ import (
 // travels on stdin; neither SSH commands nor process arguments contain secrets.
 const provisionScript = `set -eu
 umask 077
+exec 3>&1
+exec 1>&2
 read -r id
 read -r apiport
 read -r tunnelport
@@ -38,7 +41,12 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 base=/opt/personal-relay-desktop
 [ ! -L "$base" ] || exit 21
-if [ -e "$base" ]; then [ -d "$base" ] && [ "$(stat -c %u "$base")" = 0 ] && [ "$(stat -c %a "$base")" = 700 ] || exit 21; else mkdir -m 700 "$base"; fi
+if [ ! -e "$base" ]; then mkdir -m 700 "$base" 2>/dev/null || true; fi
+[ -d "$base" ] && [ ! -L "$base" ] && [ "$(stat -c %u "$base")" = 0 ] && [ "$(stat -c %a "$base")" = 700 ] || exit 21
+# Serialize the complete transaction, including external SSH health checks.
+[ ! -L "$base/.lock-$id" ] || exit 21
+exec 9>"$base/.lock-$id"
+flock -x 9
 dir="$base/$id"
 [ ! -L "$dir" ] || exit 21
 if [ -e "$dir" ]; then
@@ -96,6 +104,9 @@ for i in $(seq 1 60); do
  sleep 1
 done
 [ -n "$healthy" ] || exit 25
+printf 'RELAY_READY\n' >&3
+read -r decision || exit 27
+[ "$decision" = commit ] || exit 27
 if [ -n "$rollback" ]; then docker rm -f "$rollback" >/dev/null; rollback=; fi
 created=
 `
@@ -215,16 +226,38 @@ func (c *Client) Provision(ctx context.Context, d Deployment, bundle []byte, pro
 		return Info{}, errors.New("SSH session unavailable")
 	}
 	defer session.Close()
-	session.Stdin = strings.NewReader(input)
-	session.Stdout = io.Discard
+	inputRead, inputWrite := io.Pipe()
+	defer inputRead.Close()
+	defer inputWrite.Close()
+	session.Stdin = inputRead
+	stdout, err := session.StdoutPipe()
+	if err != nil {
+		return Info{}, errors.New("SSH session unavailable")
+	}
 	session.Stderr = io.Discard
-	stop = context.AfterFunc(ctx, func() { session.Close() })
+	stop = context.AfterFunc(ctx, func() { inputWrite.Close(); session.Close() })
 	defer stop()
-	if err = session.Run(cmd); err != nil {
+	if err = session.Start(cmd); err != nil {
+		if ctx.Err() != nil {
+			return Info{}, ctx.Err()
+		}
+		return Info{}, errors.New("server provisioning failed")
+	}
+	written := make(chan error, 1)
+	go func() { _, err := io.WriteString(inputWrite, input); written <- err }()
+	line, readErr := bufio.NewReader(io.LimitReader(stdout, 64)).ReadString('\n')
+	if readErr != nil || line != "RELAY_READY\n" {
+		inputWrite.Close()
+		_ = session.Wait()
 		if ctx.Err() != nil {
 			return Info{}, ctx.Err()
 		}
 		return Info{}, errors.New("server provisioning failed; check operating system, ownership, ports and Docker")
+	}
+	if err = <-written; err != nil {
+		inputWrite.Close()
+		_ = session.Wait()
+		return Info{}, errors.New("server provisioning failed")
 	}
 	info := Info{TunnelPort: d.TunnelPort, Version: "1"}
 	if mode == "both" {
@@ -233,8 +266,22 @@ func (c *Client) Provision(ctx context.Context, d Deployment, bundle []byte, pro
 	if progress != nil {
 		progress("Проверка сервера")
 	}
-	if err = c.Verify(ctx, info); err != nil {
-		return Info{}, err
+	verifyErr := c.Verify(ctx, info)
+	decision := "commit\n"
+	if verifyErr != nil {
+		decision = "abort\n"
+	}
+	_, writeErr := io.WriteString(inputWrite, decision)
+	inputWrite.Close()
+	waitErr := session.Wait()
+	if verifyErr != nil {
+		return Info{}, verifyErr
+	}
+	if ctx.Err() != nil {
+		return Info{}, ctx.Err()
+	}
+	if writeErr != nil || waitErr != nil {
+		return Info{}, errors.New("server provisioning failed")
 	}
 	return info, nil
 }

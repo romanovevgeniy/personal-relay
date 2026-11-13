@@ -137,19 +137,20 @@ func (c *Client) newSession(ctx context.Context) (*ssh.Session, error) {
 		session *ssh.Session
 		err     error
 	}
-	ch := make(chan result)
+	ch := make(chan result, 1)
 	go func() {
 		session, err := c.ssh.NewSession()
-		select {
-		case ch <- result{session, err}:
-		case <-ctx.Done():
-			if session != nil {
-				session.Close()
-			}
-		}
+		ch <- result{session, err}
 	}()
 	select {
 	case <-ctx.Done():
+		// SSH has no per-channel open cancellation. Closing the transport unblocks
+		// the pending open; callers must reconnect after a canceled open.
+		_ = c.ssh.Close()
+		r := <-ch
+		if r.session != nil {
+			_ = r.session.Close()
+		}
 		return nil, ctx.Err()
 	case r := <-ch:
 		if r.err != nil {
@@ -166,19 +167,18 @@ func (c *Client) dialContext(ctx context.Context, addr string) (net.Conn, error)
 		conn net.Conn
 		err  error
 	}
-	ch := make(chan result)
+	ch := make(chan result, 1)
 	go func() {
 		conn, err := c.ssh.Dial("tcp", addr)
-		select {
-		case ch <- result{conn, err}:
-		case <-ctx.Done():
-			if conn != nil {
-				conn.Close()
-			}
-		}
+		ch <- result{conn, err}
 	}()
 	select {
 	case <-ctx.Done():
+		_ = c.ssh.Close()
+		r := <-ch
+		if r.conn != nil {
+			_ = r.conn.Close()
+		}
 		return nil, ctx.Err()
 	case r := <-ch:
 		if r.err != nil {
@@ -266,11 +266,20 @@ func (c *Client) DialRequest(ctx context.Context, info Info, d Deployment, req b
 		}
 		local, peer := net.Pipe()
 		go proxyAPI(peer, conn, d.GatewayToken)
-		return local, nil
+		return &linkedConn{Conn: local, up: conn}, nil
 	default:
 		return nil, errors.New("unsupported request")
 	}
 }
+
+// linkedConn ties the caller's pipe to the SSH channel even while the
+// request body is still blocked writing to an unresponsive server.
+type linkedConn struct {
+	net.Conn
+	up net.Conn
+}
+
+func (c *linkedConn) Close() error { err := c.Conn.Close(); _ = c.up.Close(); return err }
 func proxyAPI(local, up net.Conn, token string) {
 	defer local.Close()
 	defer up.Close()
@@ -285,7 +294,12 @@ func proxyAPI(local, up net.Conn, token string) {
 	r.Close = true
 	done := make(chan struct{})
 	go func() { io.Copy(local, up); close(done) }()
-	_ = r.Write(up)
+	if err := r.Write(up); err != nil {
+		return
+	}
+	// The request is complete and the upstream may never send a response. Watch
+	// the other side of the pipe so closing the caller also closes the SSH channel.
+	go func() { var b [1]byte; _, _ = local.Read(b[:]); _ = up.Close() }()
 	<-done
 }
 
@@ -293,30 +307,42 @@ func proxyAPI(local, up net.Conn, token string) {
 // reads and writes unblock instead of waiting indefinitely.
 type deadlineConn struct {
 	net.Conn
-	mu                    sync.Mutex
-	readTimer, writeTimer *time.Timer
-	expired               bool
+	mu                              sync.Mutex
+	readTimer, writeTimer           *time.Timer
+	readGeneration, writeGeneration uint64
+	expired                         bool
 }
 
 func (c *deadlineConn) set(t time.Time, read, write bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	set := func(timer **time.Timer) {
+	set := func(timer **time.Timer, generation *uint64) {
+		*generation++
+		current := *generation
 		if *timer != nil {
 			(*timer).Stop()
 			*timer = nil
 		}
 		if !t.IsZero() {
-			*timer = time.AfterFunc(time.Until(t), func() { c.mu.Lock(); c.expired = true; c.mu.Unlock(); c.Conn.Close() })
+			*timer = time.AfterFunc(time.Until(t), func() { c.expire(generation, current) })
 		}
 	}
 	if read {
-		set(&c.readTimer)
+		set(&c.readTimer, &c.readGeneration)
 	}
 	if write {
-		set(&c.writeTimer)
+		set(&c.writeTimer, &c.writeGeneration)
 	}
 	return nil
+}
+func (c *deadlineConn) expire(generation *uint64, current uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if *generation != current {
+		return
+	}
+	c.expired = true
+	_ = c.Conn.Close()
 }
 func (c *deadlineConn) SetDeadline(t time.Time) error      { return c.set(t, true, true) }
 func (c *deadlineConn) SetReadDeadline(t time.Time) error  { return c.set(t, true, false) }
@@ -347,6 +373,8 @@ func (c *deadlineConn) Write(p []byte) (int, error) {
 }
 func (c *deadlineConn) Close() error {
 	c.mu.Lock()
+	c.readGeneration++
+	c.writeGeneration++
 	if c.readTimer != nil {
 		c.readTimer.Stop()
 	}
