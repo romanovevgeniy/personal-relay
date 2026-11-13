@@ -10,7 +10,7 @@
 ## Global Constraints
 
 - Preserve existing server functionality and tests; no real Claude account or paid model calls during tests.
-- Worker network mode none, cap-drop ALL, no-new-privileges, unprivileged UID 1000, no host network/PID/IPC, no Docker socket/device mounts, no published worker ports.
+- Worker network mode none, cap-drop ALL, no-new-privileges, unprivileged UID (default 1000, native Linux host owner UID/GID), no host network/PID/IPC, no Docker socket/device mounts, no published worker ports.
 - All worker network access passes through stdio → host → SSH → VPS; loss of host/SSH leaves worker without external network.
 - Default host networking unaffected; no VPN/firewall/route changes on user's computer.
 - Official unmodified Claude Code and official browser auth flow; no extracting/interpreting OAuth credentials. Persistent Claude home volume, project bind mount only explicit selected directory.
