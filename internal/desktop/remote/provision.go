@@ -28,6 +28,19 @@ read -r env64
 read -r archive64
 . /etc/os-release
 [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] || exit 20
+
+base=/opt/personal-relay-desktop
+[ ! -L "$base" ] || exit 21
+if [ ! -e "$base" ]; then mkdir -m 700 "$base" 2>/dev/null || true; fi
+[ -d "$base" ] && [ ! -L "$base" ] && [ "$(stat -c %u "$base")" = 0 ] && [ "$(stat -c %a "$base")" = 700 ] || exit 21
+# Serialize the complete transaction, including external SSH health checks.
+[ ! -L "$base/.lock-$id" ] || exit 21
+exec 9>"$base/.lock-$id"
+flock -x 9
+# apt and Docker installation are global host operations, even for distinct IDs.
+[ ! -L "$base/.bootstrap.lock" ] || exit 21
+exec 8>"$base/.bootstrap.lock"
+flock -x 8
 if ! command -v docker >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq ca-certificates curl
@@ -39,14 +52,8 @@ if ! command -v docker >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin
 fi
-base=/opt/personal-relay-desktop
-[ ! -L "$base" ] || exit 21
-if [ ! -e "$base" ]; then mkdir -m 700 "$base" 2>/dev/null || true; fi
-[ -d "$base" ] && [ ! -L "$base" ] && [ "$(stat -c %u "$base")" = 0 ] && [ "$(stat -c %a "$base")" = 700 ] || exit 21
-# Serialize the complete transaction, including external SSH health checks.
-[ ! -L "$base/.lock-$id" ] || exit 21
-exec 9>"$base/.lock-$id"
-flock -x 9
+flock -u 8
+exec 8>&-
 dir="$base/$id"
 [ ! -L "$dir" ] || exit 21
 if [ -e "$dir" ]; then

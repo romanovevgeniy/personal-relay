@@ -518,3 +518,18 @@ func TestAPIClosingClientUnblocksStalledUpstreamWrite(t *testing.T) {
 		t.Fatal("proxy stuck writing to upstream after close")
 	}
 }
+
+func TestProvisionLocksBeforeDockerBootstrap(t *testing.T) {
+	profile := strings.Index(provisionScript, "flock -x 9")
+	global := strings.Index(provisionScript, "flock -x 8")
+	install := strings.Index(provisionScript, "apt-get update")
+	unlock := strings.Index(provisionScript, "flock -u 8")
+	ready := strings.Index(provisionScript, "printf 'RELAY_READY")
+	commit := strings.Index(provisionScript, "[ \"$decision\" = commit ]")
+	if profile < 0 || global < profile || install < global || unlock < install || ready < unlock || commit < ready {
+		t.Fatal("profile and shared bootstrap locks must bracket apt before verification")
+	}
+	if strings.Contains(provisionScript[profile:commit], "flock -u 9") {
+		t.Fatal("profile lock released before final verification")
+	}
+}
