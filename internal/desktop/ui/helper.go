@@ -34,6 +34,9 @@ func RunTerminal(ctx context.Context, args []string, store *profile.Store) error
 	if !workerruntime.AllowedLaunchMode(p.Mode, mode) {
 		return errors.New("launch mode unavailable")
 	}
+	if _, err := CheckDocker(ctx); err != nil {
+		return err
+	}
 	m, err := workerruntime.New(workerruntime.Config{ID: p.ID, Project: p.Project, Image: p.Image})
 	if err != nil {
 		return errors.New("saved worker unavailable")
