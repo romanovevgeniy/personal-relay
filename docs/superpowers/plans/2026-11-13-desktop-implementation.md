@@ -102,10 +102,10 @@ Host profile is owned by Task3, not shared through secret-filled JSON APIs. UI-f
 ### Task 5: Whole-system verification and release handoff
 
 **Files:** scripts/tests as needed, docs/desktop-verification.md, plan ledger.
-- [ ] Run full Go race/vet, existing install/Caddy/runtime checks, isolation test, SSH provisioning on disposable Ubuntu VM where available, desktop browser checks, six target builds.
-- [ ] Fresh whole-branch review of all changes; fix significant findings with RED→GREEN regression tests, then whole suite.
-- [ ] Archive desktop builds with checksums; preserve user's existing containers, remove own test fixtures. No external publication or real model calls.
-- [ ] Document exactly what is live-tested versus cross-compiled and external signing/real login gates. Do not claim never-IP guarantee on untested OS.
+- [x] Run full Go race/vet, existing install/Caddy/runtime checks, isolation test, SSH provisioning on disposable Ubuntu VM where available, desktop browser checks, six target builds.
+- [x] Fresh whole-branch review of all changes; fix significant findings with RED→GREEN regression tests, then whole suite.
+- [x] Archive desktop builds with checksums; preserve user's existing containers, remove own test fixtures. No external publication or real model calls.
+- [x] Document exactly what is live-tested versus cross-compiled and external signing/real login gates. Do not claim never-IP guarantee on untested OS.
 
 ## Execution ledger
 
