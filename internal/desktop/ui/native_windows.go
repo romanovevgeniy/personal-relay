@@ -13,20 +13,20 @@ import (
 	"unicode/utf16"
 )
 
-func StartTerminal(executable, id, action, mode string) error {
-	if _, _, _, err := helperArguments([]string{"--terminal", id, action, mode}); err != nil {
+func StartTerminal(executable, id, action, mode, profileRoot string) error {
+	if _, _, _, err := helperArguments([]string{"--terminal", id, action, mode, "--profiles-root", profileRoot}); err != nil {
 		return err
 	}
 	// A fixed encoded command reads non-secret values from its process environment.
 	// This avoids interpreting any characters in the executable path as shell code.
-	script := `& $env:RELAY_EXECUTABLE --terminal $env:RELAY_PROFILE $env:RELAY_ACTION $env:RELAY_MODE`
+	script := `& $env:RELAY_EXECUTABLE --terminal $env:RELAY_PROFILE $env:RELAY_ACTION $env:RELAY_MODE --profiles-root $env:RELAY_PROFILE_ROOT`
 	units := utf16.Encode([]rune(script))
 	raw := make([]byte, len(units)*2)
 	for i, u := range units {
 		binary.LittleEndian.PutUint16(raw[i*2:], u)
 	}
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NoExit", "-EncodedCommand", base64.StdEncoding.EncodeToString(raw))
-	cmd.Env = append(os.Environ(), "RELAY_EXECUTABLE="+executable, "RELAY_PROFILE="+id, "RELAY_ACTION="+action, "RELAY_MODE="+mode)
+	cmd.Env = append(os.Environ(), "RELAY_EXECUTABLE="+executable, "RELAY_PROFILE="+id, "RELAY_ACTION="+action, "RELAY_MODE="+mode, "RELAY_PROFILE_ROOT="+profileRoot)
 	return startProcess(cmd)
 }
 func ChooseProject() (string, error) {

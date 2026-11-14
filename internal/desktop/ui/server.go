@@ -19,6 +19,7 @@ const cookieName = "relay_session"
 type Server struct {
 	host, origin, bootstrap, session, csrf string
 	handler                                http.Handler
+	OnBootstrap                            func()
 	mu                                     sync.Mutex
 }
 
@@ -68,7 +69,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.exchange(w, r)
 		return
 	}
-	protected := strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/browser" || strings.HasPrefix(r.URL.Path, "/browser/")
+	protected := r.URL.Path == "/session" || strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/browser" || strings.HasPrefix(r.URL.Path, "/browser/")
 	if protected {
 		c, err := r.Cookie(cookieName)
 		if err != nil || !equal(c.Value, s.session) {
@@ -86,6 +87,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if mutation && (!protected || !equal(r.Header.Get("X-CSRF-Token"), s.csrf)) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == "/session" {
+		if r.Method != "GET" {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			CSRF string `json:"csrf"`
+		}{s.csrf})
 		return
 	}
 	s.handler.ServeHTTP(w, r)
@@ -111,6 +123,9 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
+	}
+	if s.OnBootstrap != nil {
+		s.OnBootstrap()
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	w.Header().Set("Content-Type", "application/json")

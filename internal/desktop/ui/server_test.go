@@ -121,3 +121,37 @@ func TestBrowserProxyStripsCredentials(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestBrowserUpgradeRequiresSessionAndOrigin(t *testing.T) {
+	called := false
+	s, err := New("127.0.0.1:12345", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(204) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := func(origin string, authenticated bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "http://127.0.0.1:12345/browser/websockify", nil)
+		r.Host = "127.0.0.1:12345"
+		r.Header.Set("Upgrade", "websocket")
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		if authenticated {
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: s.session})
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	if w := req("http://127.0.0.1:12345", false); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	if w := req("http://evil.example", true); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w := req("", true); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w := req("http://127.0.0.1:12345", true); w.Code != 204 || !called {
+		t.Fatal(w.Code)
+	}
+}

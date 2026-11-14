@@ -34,3 +34,16 @@ func TestTerminalRejectsUnapprovedMode(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestTerminalProfileRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "profiles with spaces")
+	got, err := TerminalProfileRoot([]string{"--terminal", "demo", "resume", "subscription", "--profiles-root", root}, "unused")
+	if err != nil || got != root {
+		t.Fatalf("%q %v", got, err)
+	}
+	for _, path := range []string{"relative/path", "/tmp/bad\npath"} {
+		if _, err := TerminalProfileRoot([]string{"--terminal", "demo", "resume", "subscription", "--profiles-root", path}, "unused"); err == nil {
+			t.Fatal("accepted invalid root")
+		}
+	}
+}

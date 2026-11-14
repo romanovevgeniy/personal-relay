@@ -94,3 +94,11 @@ func (o *operation) cancelAndWait(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
+
+func (o *operation) progress(phase string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.state.Busy {
+		o.state.Phase = phase
+	}
+}

@@ -11,16 +11,16 @@ import (
 
 // StartTerminal starts this application in an external terminal with validated,
 // non-secret arguments. The terminal helper reads settings from the profile store.
-func StartTerminal(executable, id, action, mode string) error {
-	if _, _, _, err := helperArguments([]string{"--terminal", id, action, mode}); err != nil {
+func StartTerminal(executable, id, action, mode, profileRoot string) error {
+	if _, _, _, err := helperArguments([]string{"--terminal", id, action, mode, "--profiles-root", profileRoot}); err != nil {
 		return err
 	}
 	if runtime.GOOS == "darwin" {
 		script := `on run argv
-set cmd to quoted form of item 1 of argv & " --terminal " & quoted form of item 2 of argv & " " & quoted form of item 3 of argv & " " & quoted form of item 4 of argv
+set cmd to quoted form of item 1 of argv & " --terminal " & quoted form of item 2 of argv & " " & quoted form of item 3 of argv & " " & quoted form of item 4 of argv & " --profiles-root " & quoted form of item 5 of argv
 tell application "Terminal" to do script cmd
 end run`
-		return startProcess(exec.Command("osascript", "-e", script, executable, id, action, mode))
+		return startProcess(exec.Command("osascript", "-e", script, executable, id, action, mode, profileRoot))
 	}
 	for _, terminal := range []struct {
 		name string
@@ -30,7 +30,7 @@ end run`
 		if err != nil {
 			continue
 		}
-		args := append(append([]string{}, terminal.args...), executable, "--terminal", id, action, mode)
+		args := append(append([]string{}, terminal.args...), executable, "--terminal", id, action, mode, "--profiles-root", profileRoot)
 		return startProcess(exec.Command(path, args...))
 	}
 	return errors.New("terminal unavailable")

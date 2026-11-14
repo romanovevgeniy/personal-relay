@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+ASSETS="$ROOT/internal/desktop/ui/assets"
+STAGING=$(mktemp -d "${TMPDIR:-/tmp}/relay-desktop-build.XXXXXXXX")
+cleanup() {
+  rm -rf "$STAGING"
+  rm -f "$ASSETS/server.tar.gz" "$ASSETS/worker-amd64" "$ASSETS/worker-arm64" "$ASSETS/Dockerfile" "$ASSETS/start.sh" "$ASSETS/launch.sh" "$ASSETS/xdg-open"
+}
+trap cleanup EXIT
+mkdir -p "$ROOT/dist"
+bash scripts/package.sh
+cp "$ROOT/dist/personal-relay.tar.gz" "$ASSETS/server.tar.gz"
+for arch in amd64 arm64; do
+  GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$ASSETS/worker-$arch" ./cmd/relay-worker
+done
+for f in Dockerfile start.sh launch.sh xdg-open; do cp "deploy/worker/$f" "$ASSETS/$f"; done
+for arch in amd64 arm64; do
+  mac="$STAGING/mac-$arch/Relay.app/Contents"
+  mkdir -p "$mac/MacOS"
+  GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$mac/MacOS/relay-desktop" ./cmd/relay-desktop
+  cat > "$mac/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleName</key><string>Relay Beta (unsigned)</string><key>CFBundleDisplayName</key><string>Relay Beta</string><key>CFBundleIdentifier</key><string>local.personal-relay.desktop</string><key>CFBundleExecutable</key><string>relay-desktop</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>
+PLIST
+  tar -czf "$ROOT/dist/relay-desktop-macos-$arch-beta-unsigned.tar.gz" -C "$STAGING/mac-$arch" Relay.app
+  win="$STAGING/windows-$arch"
+  mkdir -p "$win"
+  GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -H=windowsgui' -o "$win/relay-desktop.exe" ./cmd/relay-desktop
+  rm -f "$ROOT/dist/relay-desktop-windows-$arch-beta-unsigned.zip"
+  (cd "$win" && zip -q "$ROOT/dist/relay-desktop-windows-$arch-beta-unsigned.zip" relay-desktop.exe)
+  linux="$STAGING/linux-$arch"
+  mkdir -p "$linux"
+  GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$linux/relay-desktop" ./cmd/relay-desktop
+  cat > "$linux/relay-desktop.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Relay Beta
+Comment=Защищённое подключение к Relay
+Exec=relay-desktop
+Terminal=false
+Categories=Development;Network;
+DESKTOP
+  cat > "$linux/README.txt" <<'TEXT'
+Relay Beta, неподписанная сборка. Поместите relay-desktop в каталог из PATH,
+а relay-desktop.desktop — в ~/.local/share/applications. Требуется локальный Docker.
+TEXT
+  tar -czf "$ROOT/dist/relay-desktop-linux-$arch-beta-unsigned.tar.gz" -C "$linux" relay-desktop relay-desktop.desktop README.txt
+done
+printf 'Неподписанные бета-сборки: %s/dist\n' "$ROOT"

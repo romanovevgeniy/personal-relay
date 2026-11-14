@@ -6,16 +6,31 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"personal-relay/internal/desktop/profile"
 	workerruntime "personal-relay/internal/desktop/runtime"
 )
 
 func helperArguments(args []string) (id, action, mode string, err error) {
-	if len(args) != 4 || args[0] != "--terminal" || !profile.ValidID(args[1]) || (args[2] != "new" && args[2] != "resume") || (args[3] != "api" && args[3] != "subscription") {
+	if (len(args) != 4 && len(args) != 6) || args[0] != "--terminal" || !profile.ValidID(args[1]) || (args[2] != "new" && args[2] != "resume") || (args[3] != "api" && args[3] != "subscription") {
 		return "", "", "", errors.New("invalid terminal arguments")
 	}
+	if len(args) == 6 && (args[4] != "--profiles-root" || !filepath.IsAbs(args[5]) || strings.ContainsAny(args[5], "\x00\r\n")) {
+		return "", "", "", errors.New("invalid profile root")
+	}
 	return args[1], args[2], args[3], nil
+}
+
+// TerminalProfileRoot applies the validated, non-secret profile root passed by the launcher.
+func TerminalProfileRoot(args []string, defaultRoot string) (string, error) {
+	if _, _, _, e := helperArguments(args); e != nil {
+		return "", e
+	}
+	if len(args) == 6 {
+		return filepath.Clean(args[5]), nil
+	}
+	return defaultRoot, nil
 }
 
 // RunTerminal executes only the validated saved worker; argv never carries credentials.
