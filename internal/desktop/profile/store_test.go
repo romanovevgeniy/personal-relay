@@ -70,3 +70,101 @@ func contains(s string, c byte) bool {
 	}
 	return false
 }
+
+type fakeVault struct {
+	values                  map[string]string
+	failDelete, unavailable bool
+	deletes                 int
+}
+
+func (v *fakeVault) Set(k, s string) error {
+	if v.unavailable {
+		return errors.New("unavailable")
+	}
+	v.values[k] = s
+	return nil
+}
+func (v *fakeVault) Get(k string) (string, error) {
+	if v.unavailable {
+		return "", errors.New("unavailable")
+	}
+	s, ok := v.values[k]
+	if !ok {
+		return "", errors.New("not found")
+	}
+	return s, nil
+}
+func (v *fakeVault) Delete(k string) error {
+	v.deletes++
+	if v.failDelete || v.unavailable {
+		return errors.New("delete failed")
+	}
+	delete(v.values, k)
+	return nil
+}
+func TestCredentialStorageTransitions(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "profiles")
+	v := &fakeVault{values: map[string]string{}}
+	s := New(root, v)
+	p := Settings{ID: "p"}
+	if err := s.SaveCredentials(p, "old-secret", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCredentials(p, "new-secret", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := v.values["p"]; ok {
+		t.Fatal("old native secret remains")
+	}
+	saved, err := s.Load("p")
+	if err != nil || saved.SecretStorage != "memory" {
+		t.Fatal(saved, err)
+	}
+	restarted := New(root, v)
+	if _, err := restarted.Secret("p", false); err == nil {
+		t.Fatal("restarted with deleted credential")
+	}
+}
+func TestMemoryTransitionDeleteFailureAndUnavailableNewVault(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "profiles")
+	v := &fakeVault{values: map[string]string{}}
+	s := New(root, v)
+	p := Settings{ID: "existing"}
+	if err := s.SaveCredentials(p, "old", false); err != nil {
+		t.Fatal(err)
+	}
+	v.failDelete = true
+	if err := s.SaveCredentials(p, "new", true); err == nil {
+		t.Fatal("ignored delete failure")
+	}
+	saved, err := s.Load(p.ID)
+	if err != nil || saved.SecretStorage != "vault" || v.values[p.ID] != "old" {
+		t.Fatal(saved, err)
+	}
+	v.unavailable = true
+	v.failDelete = false
+	fresh := Settings{ID: "fresh"}
+	before := v.deletes
+	if err := s.SaveCredentials(fresh, "memory", true); err != nil {
+		t.Fatal(err)
+	}
+	if v.deletes != before {
+		t.Fatal("new memory profile contacted vault")
+	}
+	if got, err := s.Secret(fresh.ID, true); err != nil || got != "memory" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestMemoryPolicyBlocksStaleVaultEntryAfterRestart(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "profiles")
+	v := &fakeVault{values: map[string]string{"p": "old-secret"}}
+	s := New(root, v)
+	if err := s.Save(Settings{ID: "p", SecretStorage: "memory"}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := New(root, v)
+	if _, err := fresh.Secret("p", false); err == nil {
+		t.Fatal("memory policy autoloaded stale native credential")
+	}
+}

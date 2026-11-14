@@ -3,7 +3,7 @@
  const el = id => document.getElementById(id);
  const sections = ['preflight','choose','credentials','trust','install','ready'];
  const phases = {checking:'Проверяем Docker…',connecting:'Подключаемся к серверу…',reconnecting:'Восстанавливаем соединение…',building:'Собираем защищённое окружение. Первая сборка может занять несколько минут…',installing:'Настраиваем сервер…','starting-worker':'Запускаем защищённое окружение…',recovering:'Восстанавливаем соединение…',attaching:'Проверяем защищённое соединение…',saving:'Сохраняем профиль…',launching:'Открываем терминал…',disconnecting:'Отключаемся…'};
- let csrf='', checked=false, lastState='', profilesLoaded=false, stopped=false;
+ let csrf='', checked=false, lastState='', profilesLoaded=false, stopped=false, currentView='';
  const showError = text => {el('error').textContent=text;el('error').hidden=!text;};
  async function request(path, body) {
   const options={cache:'no-store'};
@@ -11,7 +11,7 @@
   const response=await fetch(path,options);if(!response.ok){let message=await response.text();throw new Error(message.trim()||'Действие не выполнено.')};return response.json();
  }
  async function perform(path,body){showError('');try{await request(path,body);await refresh()}catch(e){showError(e.message)}}
- function reveal(section){for(const id of sections)el(id).hidden=id!==section}
+ function reveal(section){if(currentView===section)return;for(const id of sections)el(id).hidden=id!==section;currentView=section;const heading=el(section).querySelector('h1');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true})}}
  async function profiles(){try{const list=await request('/api/profiles');const select=el('saved');select.replaceChildren();for(const p of list){const option=document.createElement('option');option.value=p.id;option.textContent=`${p.host} · ${p.project}`;select.append(option)}el('saved-area').hidden=list.length===0;profilesLoaded=true}catch{}}
  function clearSecrets(form){for(const node of form.querySelectorAll('input[type=password],textarea'))node.value=''}
  async function refresh(){
@@ -42,7 +42,7 @@
  el('check').addEventListener('click',()=>perform('/api/check',{}));
  el('pick').addEventListener('click',async()=>{try{const data=await request('/api/pick-project',{});el('project').value=data.project}catch(e){showError(e.message)}});
  el('mode').addEventListener('change',()=>{el('api-field').hidden=el('mode').value==='subscription'});
- el('connect-form').addEventListener('submit',async event=>{event.preventDefault();const body={host:el('host').value.trim(),user:el('user').value.trim(),port:Number(el('port').value),password:el('password').value,privateKey:el('private-key').value,passphrase:el('passphrase').value,sudoPassword:el('sudo').value,project:el('project').value,mode:el('mode').value,apiKey:el('api-key').value,memoryOnly:el('memory').checked};await perform('/api/connect',body);clearSecrets(el('connect-form'))});
+ el('connect-form').addEventListener('submit',async event=>{event.preventDefault();const body={host:el('host').value.trim(),user:el('user').value.trim(),port:Number(el('port').value),password:el('password').value,privateKey:el('private-key').value,passphrase:el('passphrase').value,sudoPassword:el('sudo').value,project:el('project').value,mode:el('mode').value,apiKey:el('api-key').value,memoryOnly:!el('memory').checked};await perform('/api/connect',body);clearSecrets(el('connect-form'))});
  el('restore-form').addEventListener('submit',async event=>{event.preventDefault();const body={password:el('restore-password').value,privateKey:el('restore-key').value,passphrase:el('restore-passphrase').value,sudoPassword:el('restore-sudo').value};await perform('/api/connect',body);clearSecrets(el('restore-form'))});
  el('reconnect').addEventListener('click',()=>perform('/api/reconnect',{id:el('saved').value}));
  el('confirm-trust').addEventListener('change',()=>{el('trust-button').disabled=!el('confirm-trust').checked});

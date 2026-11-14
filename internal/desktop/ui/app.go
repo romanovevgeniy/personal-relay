@@ -50,8 +50,11 @@ type connectInput struct {
 	Project      string `json:"project"`
 	Mode         string `json:"mode"`
 	APIKey       string `json:"apiKey"`
-	MemoryOnly   bool   `json:"memoryOnly"`
+	MemoryOnly   *bool  `json:"memoryOnly"`
 }
+
+func (v connectInput) memoryOnly() bool { return v.MemoryOnly == nil || *v.MemoryOnly }
+
 type idInput struct {
 	ID string `json:"id"`
 }
@@ -133,6 +136,20 @@ func recoverConnected(ctx context.Context, c recoveryController, store *profile.
 		progress("saving")
 	}
 	return c.SaveProfile(store, memoryOnly)
+}
+
+type profileSaver interface {
+	SaveProfile(*profile.Store, bool) error
+}
+
+func (a *App) savePolicy(c profileSaver, memoryOnly bool) error {
+	if err := c.SaveProfile(a.store, memoryOnly); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.memoryOnly = memoryOnly
+	a.mu.Unlock()
+	return nil
 }
 
 func randomHex(n int) (string, error) {
@@ -270,7 +287,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			a.id = id
 			a.mode = v.Mode
 			a.restored = false
-			a.memoryOnly = v.MemoryOnly
+			a.memoryOnly = v.memoryOnly()
 			a.mu.Unlock()
 			return c.Connect(ctx, remote.Credentials{Host: v.Host, User: v.User, Port: v.Port, Password: v.Password, PrivateKey: v.PrivateKey, Passphrase: v.Passphrase, SudoPassword: v.SudoPassword}, remote.Deployment{ID: id, Mode: v.Mode, APIKey: v.APIKey, GatewayToken: gateway, TunnelToken: tunnel, APIPort: 28080, TunnelPort: 28081})
 		})
@@ -361,7 +378,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !a.current(c) {
 				return errors.New("profile changed")
 			}
-			return c.SaveProfile(a.store, v.MemoryOnly)
+			return a.savePolicy(c, v.MemoryOnly)
 		})
 	case "/api/reconnect":
 		var v idInput

@@ -19,17 +19,18 @@ var idPattern = regexp.MustCompile(`^[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?$`)
 func ValidID(id string) bool { return len(id) <= 48 && idPattern.MatchString(id) }
 
 type Settings struct {
-	ID          string `json:"id"`
-	Project     string `json:"project"`
-	Image       string `json:"image"`
-	SessionID   string `json:"sessionId"`
-	Host        string `json:"host,omitempty"`
-	User        string `json:"user,omitempty"`
-	Port        int    `json:"port,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Mode        string `json:"mode,omitempty"`
-	APIPort     int    `json:"apiPort,omitempty"`
-	TunnelPort  int    `json:"tunnelPort,omitempty"`
+	ID            string `json:"id"`
+	Project       string `json:"project"`
+	Image         string `json:"image"`
+	SessionID     string `json:"sessionId"`
+	Host          string `json:"host,omitempty"`
+	User          string `json:"user,omitempty"`
+	Port          int    `json:"port,omitempty"`
+	Fingerprint   string `json:"fingerprint,omitempty"`
+	Mode          string `json:"mode,omitempty"`
+	APIPort       int    `json:"apiPort,omitempty"`
+	TunnelPort    int    `json:"tunnelPort,omitempty"`
+	SecretStorage string `json:"storagePolicy,omitempty"`
 }
 type Vault interface {
 	Set(string, string) error
@@ -46,6 +47,7 @@ type Store struct {
 	root   string
 	vault  Vault
 	mu     sync.Mutex
+	tx     sync.Mutex
 	memory map[string]string
 }
 
@@ -114,6 +116,31 @@ func (s *Store) Load(id string) (Settings, error) {
 	}
 	return p, e
 }
+
+// SaveCredentials persists an explicit policy. Legacy settings imply vault.
+// A transition away from vault deletes the old entry before changing policy.
+func (s *Store) SaveCredentials(p Settings, value string, memoryOnly bool) error {
+	s.tx.Lock()
+	defer s.tx.Unlock()
+	old, err := s.Load(p.ID)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if memoryOnly && err == nil && old.SecretStorage != "memory" {
+		if e := s.vault.Delete(p.ID); e != nil && !errors.Is(e, keyring.ErrNotFound) {
+			return errors.New("could not remove saved credentials from native storage")
+		}
+	}
+	if memoryOnly {
+		p.SecretStorage = "memory"
+	} else {
+		p.SecretStorage = "vault"
+	}
+	if e := s.PutSecret(p.ID, value, memoryOnly); e != nil {
+		return e
+	}
+	return s.Save(p)
+}
 func (s *Store) PutSecret(id, value string, memoryOnly bool) error {
 	if !ValidID(id) {
 		return errors.New("invalid profile ID")
@@ -134,6 +161,13 @@ func (s *Store) Secret(id string, memoryOnly bool) (string, error) {
 		return "", errors.New("invalid profile ID")
 	}
 	if !memoryOnly {
+		p, e := s.Load(id)
+		if e != nil {
+			return "", e
+		}
+		if p.SecretStorage == "memory" {
+			return "", errors.New("profile uses memory-only credentials")
+		}
 		v, e := s.vault.Get(id)
 		if e != nil {
 			return "", errors.New("native credential storage unavailable")

@@ -432,10 +432,7 @@ func (c *Controller) SaveProfile(store *profile.Store, memoryOnly bool) error {
 	}
 	cfg := c.manager.Config
 	p := profile.Settings{ID: cfg.ID, Project: cfg.Project, Image: cfg.Image, SessionID: c.sessionID, Host: c.credentials.Host, User: c.credentials.User, Port: c.credentials.Port, Fingerprint: c.credentials.Fingerprint, Mode: c.deployment.Mode, APIPort: c.info.APIPort, TunnelPort: c.info.TunnelPort}
-	if e = store.PutSecret(cfg.ID, string(b), memoryOnly); e != nil {
-		return e
-	}
-	if e = store.Save(p); e != nil {
+	if e = store.SaveCredentials(p, string(b), memoryOnly); e != nil {
 		return e
 	}
 	c.store = store

@@ -141,10 +141,14 @@ func New(c Config) (*Manager, error) {
 	if e := c.normalize(); e != nil {
 		return nil, e
 	}
-	return &Manager{Config: c, Docker: "docker"}, nil
+	docker, e := ResolveDocker()
+	if e != nil {
+		docker = "docker"
+	}
+	return &Manager{Config: c, Docker: docker}, nil
 }
 func (m *Manager) command(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, m.Docker, args...)
+	return DockerCommand(ctx, m.Docker, args...)
 }
 func (m *Manager) run(ctx context.Context, args ...string) ([]byte, error) {
 	out, e := m.command(ctx, args...).Output()
@@ -222,7 +226,7 @@ func (m *Manager) Attach(ctx context.Context) (io.ReadWriteCloser, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
-	cmd := exec.Command(m.Docker, "exec", "-i", name(m.Config), "/usr/local/bin/relay-worker")
+	cmd := DockerCommand(context.Background(), m.Docker, "exec", "-i", name(m.Config), "/usr/local/bin/relay-worker")
 	in, e := cmd.StdinPipe()
 	if e != nil {
 		return nil, e

@@ -10,8 +10,8 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	workerruntime "personal-relay/internal/desktop/runtime"
 	"strings"
 )
 
@@ -86,9 +86,13 @@ func localDockerEndpoint(endpoint string) bool {
 
 // CheckDocker validates a local socket endpoint and asks the actual daemon for its architecture.
 func CheckDocker(ctx context.Context) (string, error) {
+	docker, err := workerruntime.ResolveDocker()
+	if err != nil {
+		return "", errors.New("Docker недоступен или не запущен")
+	}
 	endpoint := os.Getenv("DOCKER_HOST")
 	if endpoint == "" || os.Getenv("DOCKER_CONTEXT") != "" {
-		b, err := exec.CommandContext(ctx, "docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
+		b, err := workerruntime.DockerCommand(ctx, docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
 		if err != nil {
 			return "", errors.New("Docker недоступен или не запущен")
 		}
@@ -97,7 +101,7 @@ func CheckDocker(ctx context.Context) (string, error) {
 	if !localDockerEndpoint(endpoint) {
 		return "", errors.New("Нужен локальный Docker через системный сокет")
 	}
-	output, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.Architecture}}").Output()
+	output, err := workerruntime.DockerCommand(ctx, docker, "info", "--format", "{{.Architecture}}").Output()
 	if err != nil {
 		return "", errors.New("Docker недоступен или не запущен")
 	}

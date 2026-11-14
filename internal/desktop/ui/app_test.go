@@ -71,8 +71,9 @@ func TestQuitCancelsAndWaitsBeforeCallback(t *testing.T) {
 }
 
 type recoveryFixture struct {
-	calls []string
-	fail  bool
+	calls    []string
+	fail     bool
+	failSave bool
 }
 
 func (f *recoveryFixture) Recover(context.Context) error {
@@ -83,6 +84,9 @@ func (f *recoveryFixture) Recover(context.Context) error {
 	return nil
 }
 func (f *recoveryFixture) SaveProfile(_ *profile.Store, memory bool) error {
+	if f.failSave {
+		return errors.New("save failed")
+	}
 	if !memory {
 		return errors.New("memory choice lost")
 	}
@@ -100,5 +104,33 @@ func TestReconnectRecoversWithoutProvisioning(t *testing.T) {
 	f = &recoveryFixture{fail: true}
 	if err := recoverConnected(context.Background(), f, nil, true, nil); err == nil || strings.Join(f.calls, ",") != "recover" {
 		t.Fatal("saved after failed recovery", f.calls, err)
+	}
+}
+
+func TestCredentialsDefaultToMemoryWithoutExplicitChoice(t *testing.T) {
+	for _, tc := range []struct {
+		json string
+		want bool
+	}{{`{}`, true}, {`{"memoryOnly":true}`, true}, {`{"memoryOnly":false}`, false}} {
+		var input connectInput
+		if err := json.Unmarshal([]byte(tc.json), &input); err != nil {
+			t.Fatal(err)
+		}
+		if got := input.memoryOnly(); got != tc.want {
+			t.Errorf("%s: %v", tc.json, got)
+		}
+	}
+}
+
+func TestSavePolicyUpdatesOnlyAfterSuccessfulSave(t *testing.T) {
+	a := NewApp(nil, nil, nil)
+	a.memoryOnly = false
+	fixture := &recoveryFixture{}
+	if err := a.savePolicy(fixture, true); err != nil || !a.memoryOnly {
+		t.Fatalf("memory policy not applied: %v", err)
+	}
+	fixture.failSave = true
+	if err := a.savePolicy(fixture, false); err == nil || !a.memoryOnly {
+		t.Fatal("failed save changed policy")
 	}
 }
