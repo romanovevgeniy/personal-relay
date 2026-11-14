@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="210" viewBox="0 0 1120 210" role="img" aria-labelledby="title desc">
+  <title id="title">Relay</title>
+  <desc id="desc">Claude Code через ваш сервер. Локальная бета.</desc>
+  <rect width="1120" height="210" rx="24" fill="#edf3f6"/>
+  <g fill="none" stroke="#116b78" stroke-width="4">
+    <circle cx="66" cy="78" r="10"/><circle cx="100" cy="98" r="10"/>
+    <path d="M76 78h24a10 10 0 0 1 0 20H76a10 10 0 0 1 0-20"/>
+  </g>
+  <g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif">
+    <text x="130" y="105" fill="#1b3340" font-weight="750" font-size="62" letter-spacing="-2">relay</text>
+    <text x="54" y="161" fill="#516a7c" font-size="24">Claude Code · ваш сервер · изолированное окружение</text>
+    <rect x="864" y="54" width="202" height="46" rx="23" fill="#dceef0"/>
+    <text x="965" y="83" text-anchor="middle" fill="#116b78" font-size="18" font-weight="600">Локальная бета</text>
+  </g>
+</svg>

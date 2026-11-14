@@ -1,0 +1,99 @@
+# Разработка
+
+[← Документация](README.md) · [Архитектура](architecture.md)
+
+## Подготовка
+
+- Go 1.27+; зависимости зафиксированы в `go.mod` и `go.sum`.
+- Bash, tar и zip для дистрибутивов; Python 3 для части проверок.
+- Локальный Docker/OrbStack для интеграционных тестов.
+
+```bash
+git clone https://github.com/romanovevgeniy/personal-relay.git
+cd personal-relay
+go test -race ./...
+go vet ./...
+```
+
+Обычные Go-тесты используют локальные сокеты и фикстуры. Для них не нужны
+Anthropic account/API-key. Sandbox среды разработки может требовать отдельного
+разрешения на loopback bind и Docker.
+
+## Сборка
+
+```bash
+# Серверная поставка: исходники и установщик
+bash scripts/package.sh
+
+# Все шесть desktop-архивов + server bundle
+bash scripts/build-desktop.sh
+
+# Форматы/архитектуры/состав архивов и SHA256SUMS
+python3 scripts/check-desktop-artifacts.py
+```
+
+| Выход | Содержимое |
+| --- | --- |
+| `dist/personal-relay.tar.gz` | Серверные исходники, deployment и установщик. |
+| `dist/relay-desktop-macos-{amd64,arm64}-beta-unsigned.tar.gz` | `Relay.app`. |
+| `dist/relay-desktop-windows-{amd64,arm64}-beta-unsigned.zip` | GUI executable. |
+| `dist/relay-desktop-linux-{amd64,arm64}-beta-unsigned.tar.gz` | Executable, необязательный desktop launcher и инструкция. |
+| `dist/SHA256SUMS` | Контрольные суммы после проверки артефактов. |
+
+Build script встраивает server-only архив и оба Linux worker binary.
+Архитектура worker выбирается по Docker daemon, а не по архитектуре приложения.
+Временные генерируемые assets очищаются после сборки и не коммитятся.
+Обычная source-сборка с placeholder компилируется, но сообщает об отсутствии
+компонентов дистрибутива при попытке установки.
+
+Перекрёстная сборка не подтверждает native GUI, vault, terminal, picker или ACL.
+Подпись, notarization и публичный релиз выполняются отдельно.
+
+## Интеграционные проверки
+
+```bash
+bash scripts/test-install.sh
+bash scripts/check-deploy.sh
+docker build -t personal-relay:local .
+bash scripts/test-caddy.sh
+bash scripts/test-runtime.sh
+
+# Собирает дистрибутив и проверяет настоящий packaged worker
+RELAY_TEST_PACKAGED=1 bash scripts/build-desktop.sh
+```
+
+`test-isolation.sh` требует заранее собранного `relay-desktop-worker:test`
+или переменной `RELAY_WORKER_IMAGE`. Проверки создают собственные контейнеры,
+тома и сети; не используйте реальные credentials в фикстурах.
+
+Матрица фактических результатов: [desktop-verification.md](desktop-verification.md).
+Она отдельно отмечает headless/UI, Docker, SSH/VPS и ещё не выполненные проверки.
+
+## Устройство исходников
+
+```text
+cmd/
+  relay/             сервер
+  relay-desktop/     desktop process, owner lock и reopen IPC
+  relay-worker/      stdio worker
+internal/
+  config/ gateway/ tunnel/       серверные модули
+  desktop/
+    bridge/                      мультиплексированный канал
+    controller/                  workflow и checkpoints
+    profile/                     настройки и vault policy
+    remote/                      SSH, Provision, Recover
+    runtime/                     Docker, inspect и запуск
+    ui/ web/                     HTTP-защита и интерфейс
+```
+
+## Изменения и pull requests
+
+Сохраняйте сетевые ограничения worker и отсутствие direct fallback. Не добавляйте
+повторы модельных POST, извлечение OAuth credentials, секреты в argv/логах и
+автоматическое ослабление ограничений ОС. Исправления lifecycle сопровождайте
+регрессией конкретного сценария: cancel, reopen, checkpoint или восстановление.
+
+Перед PR запустите соответствующие Go/race-проверки; для packaging/runtime —
+реальный Docker regression. Опишите, что изменилось, как проверено и какие
+native/live проверки ещё не выполнены. Не представляйте cross-build как их замену.
