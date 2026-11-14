@@ -2,6 +2,11 @@
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 mkdir -p "$ROOT/dist"
+# Enumerate server-only inputs: embedding desktop assets here would recursively
+# embed this archive into itself during subsequent desktop builds.
 tar -czf "$ROOT/dist/personal-relay.tar.gz" -C "$ROOT" \
-  Dockerfile .dockerignore .env.example go.mod cmd internal deploy install.sh README.md scripts
+  Dockerfile .dockerignore .env.example go.mod go.sum \
+  cmd/relay internal/config internal/gateway internal/tunnel \
+  deploy/Caddyfile deploy/compose.yaml deploy/compose.api.yaml deploy/compose.subscription.yaml deploy/compose.local.yaml install.sh README.md \
+  scripts/check-deploy.sh
 printf 'Поставка: %s/dist/personal-relay.tar.gz\n' "$ROOT"
