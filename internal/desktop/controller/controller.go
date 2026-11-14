@@ -205,13 +205,9 @@ func (c *Controller) attach(ctx context.Context, client remoteClient, info remot
 }
 func (c *Controller) attachStream(ctx context.Context, client remoteClient, info remote.Info, d remote.Deployment, rw io.ReadWriteCloser) error {
 	s, e := bridge.New(rw, true, func(ctx context.Context, r bridge.Request) (net.Conn, error) {
-		conn, err := client.DialRequest(ctx, info, d, r)
-		// Channel-open cancellation may close the whole SSH client; ordinary
-		// destination rejection leaves unrelated streams untouched.
-		if err != nil && ctx.Err() != nil {
-			go c.invalidate(client)
-		}
-		return conn, err
+		// The SSH client's Done signal reports actual transport loss. A canceled
+		// request may have closed only its own already-open channel.
+		return client.DialRequest(ctx, info, d, r)
 	})
 	if e != nil {
 		rw.Close()

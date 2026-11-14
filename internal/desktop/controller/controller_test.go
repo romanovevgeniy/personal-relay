@@ -239,6 +239,8 @@ func TestSSHRequestDenialAndTransportLoss(t *testing.T) {
 	}
 	defer listener.Close()
 	connections := make(chan *ssh.ServerConn, 1)
+	slowStarted := make(chan struct{})
+	slowFinished := make(chan struct{})
 	go func() {
 		raw, e := listener.Accept()
 		if e != nil {
@@ -266,6 +268,12 @@ func TestSSHRequestDenialAndTransportLoss(t *testing.T) {
 				r := bufio.NewReader(channel)
 				request, e := http.ReadRequest(r)
 				if e != nil {
+					return
+				}
+				if request.Host == "slow.example:443" {
+					close(slowStarted)
+					io.Copy(io.Discard, r)
+					close(slowFinished)
 					return
 				}
 				if request.Host == "nonexistent.invalid:443" {
@@ -308,6 +316,37 @@ func TestSSHRequestDenialAndTransportLoss(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer healthy.Close()
+	slowCtx, slowCancel := context.WithCancel(context.Background())
+	slowResult := make(chan error, 1)
+	go func() {
+		conn, err := worker.Open(slowCtx, bridge.Request{Kind: "connect", Target: "slow.example:443"})
+		if conn != nil {
+			conn.Close()
+		}
+		slowResult <- err
+	}()
+	select {
+	case <-slowStarted:
+	case <-time.After(time.Second):
+		t.Fatal("slow CONNECT did not reach SSH server")
+	}
+	slowCancel()
+	if err := <-slowResult; err == nil {
+		t.Fatal("canceled CONNECT unexpectedly succeeded")
+	}
+	select {
+	case <-slowFinished:
+	case <-time.After(time.Second):
+		t.Fatal("canceled CONNECT channel remained open")
+	}
+	select {
+	case <-client.Done():
+		t.Fatal("canceled response wait closed SSH transport")
+	case <-time.After(250 * time.Millisecond):
+	}
+	if c.Status().State != "ready" {
+		t.Fatal("canceled response wait disconnected controller")
+	}
 	if _, e = worker.Open(ctx, bridge.Request{Kind: "connect", Target: "nonexistent.invalid:443"}); e == nil {
 		t.Fatal("expected rejection")
 	}
