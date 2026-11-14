@@ -47,6 +47,7 @@ type Info struct {
 type Client struct {
 	ssh          *ssh.Client
 	sudoPassword string
+	done         chan struct{}
 }
 
 func Dial(ctx context.Context, c Credentials) (*Client, error) {
@@ -102,8 +103,13 @@ func Dial(ctx context.Context, c Credentials) (*Client, error) {
 		conn.Close()
 		return nil, ctx.Err()
 	}
-	return &Client{ssh: ssh.NewClient(conn, chans, reqs), sudoPassword: c.SudoPassword}, nil
+	client := &Client{ssh: ssh.NewClient(conn, chans, reqs), sudoPassword: c.SudoPassword, done: make(chan struct{})}
+	go func() { _ = client.ssh.Wait(); close(client.done) }()
+	return client, nil
 }
+
+// Done closes when the underlying SSH transport ends, including a canceled channel open.
+func (c *Client) Done() <-chan struct{} { return c.done }
 func (c *Client) Close() error {
 	if c.ssh == nil {
 		return nil

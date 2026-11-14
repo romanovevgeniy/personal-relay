@@ -25,6 +25,7 @@ type Event struct {
 	Phase string `json:"phase"`
 }
 type remoteClient interface {
+	Done() <-chan struct{}
 	Provision(context.Context, remote.Deployment, []byte, func(string)) (remote.Info, error)
 	Verify(context.Context, remote.Info) error
 	DialRequest(context.Context, remote.Info, remote.Deployment, bridge.Request) (net.Conn, error)
@@ -143,6 +144,7 @@ func (c *Controller) connect(ctx context.Context) error {
 	c.pending = nil
 	c.state = "connected"
 	c.mu.Unlock()
+	go c.watchRemote(client)
 	return nil
 }
 func (c *Controller) Trust(ctx context.Context, fingerprint string) error {
@@ -166,8 +168,11 @@ func (c *Controller) Install(ctx context.Context) error {
 	}
 	defer c.op.Unlock()
 	c.mu.Lock()
-	client, d := c.client, c.deployment
+	client, d, state := c.client, c.deployment, c.state
 	c.mu.Unlock()
+	if state != "connected" {
+		return errors.New("connection must be idle before installation")
+	}
 	if client == nil || c.manager == nil || len(c.bundle) == 0 {
 		return errors.New("connection or installation bundle unavailable")
 	}
@@ -196,9 +201,14 @@ func (c *Controller) attach(ctx context.Context, client remoteClient, info remot
 		c.close()
 		return e
 	}
+	return c.attachStream(ctx, client, info, d, rw)
+}
+func (c *Controller) attachStream(ctx context.Context, client remoteClient, info remote.Info, d remote.Deployment, rw io.ReadWriteCloser) error {
 	s, e := bridge.New(rw, true, func(ctx context.Context, r bridge.Request) (net.Conn, error) {
 		conn, err := client.DialRequest(ctx, info, d, r)
-		if err != nil {
+		// Channel-open cancellation may close the whole SSH client; ordinary
+		// destination rejection leaves unrelated streams untouched.
+		if err != nil && ctx.Err() != nil {
 			go c.invalidate(client)
 		}
 		return conn, err
@@ -231,12 +241,27 @@ func (c *Controller) attach(ctx context.Context, client remoteClient, info remot
 		}
 	}
 	c.mu.Lock()
+	if c.client != client {
+		c.mu.Unlock()
+		s.Close()
+		return errors.New("SSH transport unavailable")
+	}
+	select {
+	case <-client.Done():
+		c.mu.Unlock()
+		s.Close()
+		c.invalidate(client)
+		return errors.New("SSH transport unavailable")
+	default:
+	}
 	c.session = s
 	c.state = "ready"
 	c.mu.Unlock()
 	go func() { <-s.Done(); c.invalidate(client) }()
+	go c.watchRemote(client)
 	return nil
 }
+func (c *Controller) watchRemote(client remoteClient) { <-client.Done(); c.invalidate(client) }
 func (c *Controller) invalidate(client remoteClient) {
 	c.mu.Lock()
 	if c.client != client {
@@ -452,8 +477,11 @@ func (c *Controller) Recover(ctx context.Context) error {
 	}
 	defer c.op.Unlock()
 	c.mu.Lock()
-	client, d, info := c.client, c.deployment, c.info
+	client, d, info, state := c.client, c.deployment, c.info, c.state
 	c.mu.Unlock()
+	if state != "connected" {
+		return errors.New("connection must be idle before recovery")
+	}
 	if client == nil || c.manager == nil {
 		return errors.New("connection unavailable")
 	}

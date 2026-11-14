@@ -312,6 +312,12 @@ func TestCanceledOpenClosesSSHTransport(t *testing.T) {
 			case <-time.After(300 * time.Millisecond):
 				t.Fatal("SSH transport still open after cancellation")
 			}
+			select {
+			case <-c.Done():
+			case <-time.After(time.Second):
+				t.Fatal("Done not closed after cancellation")
+			}
+
 		})
 	}
 }
