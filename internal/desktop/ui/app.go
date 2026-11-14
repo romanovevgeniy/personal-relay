@@ -116,6 +116,25 @@ func (a *App) current(c *controller.Controller) bool {
 	defer a.mu.Unlock()
 	return a.ctrl == c
 }
+
+type recoveryController interface {
+	Recover(context.Context) error
+	SaveProfile(*profile.Store, bool) error
+}
+
+func recoverConnected(ctx context.Context, c recoveryController, store *profile.Store, memoryOnly bool, progress func(string)) error {
+	if progress != nil {
+		progress("recovering")
+	}
+	if err := c.Recover(ctx); err != nil {
+		return err
+	}
+	if progress != nil {
+		progress("saving")
+	}
+	return c.SaveProfile(store, memoryOnly)
+}
+
 func randomHex(n int) (string, error) {
 	b := make([]byte, n)
 	if _, e := rand.Read(b); e != nil {
@@ -194,12 +213,14 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				creds := remote.Credentials{Host: p.Host, User: p.User, Port: p.Port, Password: v.Password, PrivateKey: v.PrivateKey, Passphrase: v.Passphrase, SudoPassword: v.SudoPassword}
 				e = c.Connect(ctx, creds, remote.Deployment{ID: id, Mode: mode, APIPort: p.APIPort, TunnelPort: p.TunnelPort})
-				if e == nil {
-					a.mu.Lock()
-					a.needsCredentials = false
-					a.mu.Unlock()
+				if e != nil {
+					return e
 				}
-				return e
+				a.mu.Lock()
+				a.needsCredentials = false
+				memory := a.memoryOnly
+				a.mu.Unlock()
+				return recoverConnected(ctx, c, a.store, memory, a.op.progress)
 			})
 			return
 		}
@@ -273,13 +294,17 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if _, e := CheckDocker(ctx); e != nil {
 				return e
 			}
-			err := c.Trust(ctx, v.Fingerprint)
-			if err == nil {
-				a.mu.Lock()
-				a.needsCredentials = false
-				a.mu.Unlock()
+			if err := c.Trust(ctx, v.Fingerprint); err != nil {
+				return err
 			}
-			return err
+			a.mu.Lock()
+			a.needsCredentials = false
+			restored, memory := a.restored, a.memoryOnly
+			a.mu.Unlock()
+			if restored {
+				return recoverConnected(ctx, c, a.store, memory, a.op.progress)
+			}
+			return nil
 		})
 	case "/api/install":
 		var empty struct{}
@@ -302,10 +327,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if _, e := CheckDocker(ctx); e != nil {
 					return e
 				}
-				if e := c.Recover(ctx); e != nil {
-					return e
-				}
-				return c.SaveProfile(a.store, memory)
+				return recoverConnected(ctx, c, a.store, memory, a.op.progress)
 			}
 			a.op.progress("building")
 			dir, e := WorkerContext(ctx)
@@ -319,6 +341,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if e = c.Install(ctx); e != nil {
 				return e
 			}
+			a.op.progress("saving")
 			return c.SaveProfile(a.store, memory)
 		})
 	case "/api/save":

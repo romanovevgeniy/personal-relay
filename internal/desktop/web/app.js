@@ -2,7 +2,7 @@
 (() => {
  const el = id => document.getElementById(id);
  const sections = ['preflight','choose','credentials','trust','install','ready'];
- const phases = {checking:'Проверяем Docker…',connecting:'Подключаемся к серверу…',reconnecting:'Восстанавливаем соединение…',building:'Собираем защищённое окружение. Первая сборка может занять несколько минут…',installing:'Настраиваем сервер…',attaching:'Проверяем защищённое соединение…',saving:'Сохраняем профиль…',launching:'Открываем терминал…',disconnecting:'Отключаемся…'};
+ const phases = {checking:'Проверяем Docker…',connecting:'Подключаемся к серверу…',reconnecting:'Восстанавливаем соединение…',building:'Собираем защищённое окружение. Первая сборка может занять несколько минут…',installing:'Настраиваем сервер…','starting-worker':'Запускаем защищённое окружение…',recovering:'Восстанавливаем соединение…',attaching:'Проверяем защищённое соединение…',saving:'Сохраняем профиль…',launching:'Открываем терминал…',disconnecting:'Отключаемся…'};
  let csrf='', checked=false, lastState='', profilesLoaded=false, stopped=false;
  const showError = text => {el('error').textContent=text;el('error').hidden=!text;};
  async function request(path, body) {

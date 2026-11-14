@@ -185,6 +185,7 @@ func (c *Controller) Install(ctx context.Context) error {
 		c.close()
 		return errors.New("remote installation or verification failed")
 	}
+	c.event("starting-worker")
 	if e = c.manager.Create(ctx); e != nil {
 		c.close()
 		return e
@@ -324,6 +325,7 @@ func (c *Controller) Reconnect(ctx context.Context) error {
 		c.close()
 		return errors.New("worker unavailable")
 	}
+	c.event("starting-worker")
 	if e := c.manager.Create(ctx); e != nil {
 		c.close()
 		return e
@@ -496,6 +498,7 @@ func (c *Controller) Recover(ctx context.Context) error {
 		c.close()
 		return errors.New("remote verification failed")
 	}
+	c.event("starting-worker")
 	if e = c.manager.Create(ctx); e != nil {
 		c.close()
 		return e

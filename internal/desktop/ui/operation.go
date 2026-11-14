@@ -40,7 +40,7 @@ func (o *operation) start(phase string, fn func(context.Context) error) error {
 			if errors.Is(err, context.Canceled) {
 				o.state.Error = "Операция остановлена."
 			} else {
-				o.state.Error = operationError(phase)
+				o.state.Error = operationError(o.state.Phase)
 			}
 		}
 		o.cancel = nil
@@ -51,12 +51,24 @@ func (o *operation) start(phase string, fn func(context.Context) error) error {
 }
 func operationError(phase string) string {
 	switch phase {
+	case "checking":
+		return "Не удалось проверить Docker. Установите и запустите Docker Desktop или локальный совместимый демон."
 	case "connecting", "reconnecting":
-		return "Не удалось подключиться. Проверьте доступ к серверу и данные SSH."
+		return "Не удалось подключиться. Проверьте адрес, данные SSH и доступность сервера."
+	case "building":
+		return "Не удалось собрать локальное окружение. Проверьте, что Docker запущен, есть интернет и свободное место."
 	case "installing":
-		return "Не удалось завершить настройку. Проверьте Docker и доступ к серверу."
+		return "Не удалось настроить сервер. Проверьте SSH-доступ, Ubuntu 24.04 и доступ сервера к интернету."
+	case "starting-worker":
+		return "Не удалось запустить локальное окружение. Проверьте состояние Docker и выбранную папку проекта."
+	case "attaching":
+		return "Локальное окружение не ответило. Проверьте Docker и повторите подключение."
+	case "recovering":
+		return "Не удалось восстановить соединение. Проверьте доступ к серверу и повторите подключение."
 	case "saving":
-		return "Не удалось сохранить профиль. Проверьте системное хранилище паролей."
+		return "Не удалось сохранить профиль. Проверьте системное хранилище паролей или выберите хранение только до выхода."
+	case "launching":
+		return "Не удалось открыть терминал. Установите системный терминал и убедитесь, что Docker запущен."
 	default:
 		return "Не удалось выполнить действие. Проверьте подключение и повторите попытку."
 	}

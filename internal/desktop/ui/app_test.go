@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -66,5 +67,38 @@ func TestQuitCancelsAndWaitsBeforeCallback(t *testing.T) {
 	case <-called:
 	case <-time.After(time.Second):
 		t.Fatal("quit not called")
+	}
+}
+
+type recoveryFixture struct {
+	calls []string
+	fail  bool
+}
+
+func (f *recoveryFixture) Recover(context.Context) error {
+	f.calls = append(f.calls, "recover")
+	if f.fail {
+		return errors.New("fixture")
+	}
+	return nil
+}
+func (f *recoveryFixture) SaveProfile(_ *profile.Store, memory bool) error {
+	if !memory {
+		return errors.New("memory choice lost")
+	}
+	f.calls = append(f.calls, "save")
+	return nil
+}
+func TestReconnectRecoversWithoutProvisioning(t *testing.T) {
+	f := &recoveryFixture{}
+	if err := recoverConnected(context.Background(), f, nil, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.calls, ",") != "recover,save" {
+		t.Fatal(f.calls)
+	}
+	f = &recoveryFixture{fail: true}
+	if err := recoverConnected(context.Background(), f, nil, true, nil); err == nil || strings.Join(f.calls, ",") != "recover" {
+		t.Fatal("saved after failed recovery", f.calls, err)
 	}
 }
