@@ -62,42 +62,42 @@ Host profile is owned by Task3, not shared through secret-filled JSON APIs. UI-f
 
 **Files:** internal/desktop/bridge/{session,worker,session_test,worker_test}.go, cmd/relay-worker/main.go.
 **Produces:** shared bridge interface above. New automatically accepts incoming streams and calls supplied DialFunc. Bounded handshake (1KiB,5s), max32 active incoming streams, generic errors, context cancel and cleanup. Server=true uses yamux.Server, false Client. Worker uses Client; parent host Server.
-- [ ] Write failing tests: concurrent binary streams, denied destination, handshake overrun, cancellation/disconnect, reverse browser forwarding; body/SSE opacity and no retries.
-- [ ] Run package tests RED. Implement with yamux, buffered handshake reader and explicit ownership of stream lifecycle.
-- [ ] Worker: CONNECT through Open(connect), API ReverseProxy through Open(api), browser reverse through loopback6080. No real network dial for external addresses in worker code.
-- [ ] Run go test -race ./internal/desktop/bridge; whole suite PASS. Report evidence, no subagents. Commit only owned files.
+- [x] Write failing tests: concurrent binary streams, denied destination, handshake overrun, cancellation/disconnect, reverse browser forwarding; body/SSE opacity and no retries.
+- [x] Run package tests RED. Implement with yamux, buffered handshake reader and explicit ownership of stream lifecycle.
+- [x] Worker: CONNECT through Open(connect), API ReverseProxy through Open(api), browser reverse through loopback6080. No real network dial for external addresses in worker code.
+- [x] Run go test -race ./internal/desktop/bridge; whole suite PASS. Report evidence, no subagents. Commit only owned files.
 
 ### Task 2: SSH and server provisioning
 
 **Files:** internal/desktop/remote/*, internal/config/config.go/tests, internal/tunnel/{tunnel,dial}.go/tests, cmd/relay/main.go (policy wiring).
 **Consumes/produces:** exact remote interface above and Task1 bridge.Request.
-- [ ] Write RED tests with in-process local SSH server for unknown/pinned/changed host key, password/key auth, cancellation; deployment input validation and secret-safe scripts/output.
-- [ ] Implement scoped Ubuntu24.04 preflight, root/sudo, official Docker apt setup if absent, safe owner-marked `/opt/personal-relay-desktop/<ID>` installation. Bundle/config sent by SSH stdin, not argv. Profiles use stable ID and remote ports28080/28081 by default; existing port conflict is an error.
-- [ ] Preserve existing tokens on reconnect; Provision idempotently builds server from transferred bundle (Docker builder image holds Go; no host Go prerequisite), mode API/subscription/both; both ports host loopback, no Caddy requirement. Public-https CONNECT policy explicit, shared hostname/public-IP validation. Default allowlist unchanged.
-- [ ] Implement DialRequest via SSH to API/CONNECT loopback with gateway/proxy auth; preserve buffered response bytes and deadlines. Verify health without model calls.
-- [ ] Run remote+server race tests and whole suite; report and commit.
+- [x] Write RED tests with in-process local SSH server for unknown/pinned/changed host key, password/key auth, cancellation; deployment input validation and secret-safe scripts/output.
+- [x] Implement scoped Ubuntu24.04 preflight, root/sudo, official Docker apt setup if absent, safe owner-marked `/opt/personal-relay-desktop/<ID>` installation. Bundle/config sent by SSH stdin, not argv. Profiles use stable ID and remote ports28080/28081 by default; existing port conflict is an error.
+- [x] Preserve existing tokens on reconnect; Provision idempotently builds server from transferred bundle (Docker builder image holds Go; no host Go prerequisite), mode API/subscription/both; both ports host loopback, no Caddy requirement. Public-https CONNECT policy explicit, shared hostname/public-IP validation. Default allowlist unchanged.
+- [x] Implement DialRequest via SSH to API/CONNECT loopback with gateway/proxy auth; preserve buffered response bytes and deadlines. Verify health without model calls.
+- [x] Run remote+server race tests and whole suite; report and commit.
 
 ### Task 3: Persistent isolated runtime and controller
 
 **Files:** internal/desktop/profile/*, internal/desktop/runtime/*, internal/desktop/controller/*, deploy/worker/{Dockerfile,start.sh}, scripts/test-isolation.sh.
 **Consumes:** Task1/2 interfaces. Runtime uses Docker CLI with argument arrays (no user shell interpolation). Controller accepts explicit server bundle and worker image/build context.
 **Produces:** `profile.Store` settings/native vault; `runtime.Manager` create/inspect/attach/start browser/run/resume; `controller.Controller` methods Connect/Trust/Install/Reconnect/Disconnect/Launch/Browser/Status, all context-aware, progress events, single in-flight mutation.
-- [ ] RED tests: safe profile ID/path/permissions, native vault failure fallback; Docker command construction (none/caps/user/volumes), inspect rejects unsafe existing containers, bounded stdio bridge attach, retained home/session IDs, no duplicate process; state machine and reconnect fail-closed.
-- [ ] Worker image based on Debian with Chromium, Xvfb, x11vnc, noVNC/websockify, curl, bash, git. Browser ports only loopback inside none namespace; virtual display stays inside worker. Official Claude installed only after bridge via proxy (never download from host). Store home in app-named Docker volume; bind selected project only, not host credentials/Docker socket. No external network sidecars.
-- [ ] Use packaged worker binary in image; remote Claude URL handled by isolated xdg-open/browser. Client state persistent; stdout bridge protocol never logs text.
-- [ ] Integration isolation test in OrbStack: no direct IPv4/IPv6/DNS, positive stream forwarding to controlled fixture through stdio, after host pipe kill negative egress and preserved local state; compare host normal networking unaffected. No provider calls.
-- [ ] Tests/race and whole suite PASS; report and commit.
+- [x] RED tests: safe profile ID/path/permissions, native vault failure fallback; Docker command construction (none/caps/user/volumes), inspect rejects unsafe existing containers, bounded stdio bridge attach, retained home/session IDs, no duplicate process; state machine and reconnect fail-closed.
+- [x] Worker image based on Debian with Chromium, Xvfb, x11vnc, noVNC/websockify, curl, bash, git. Browser ports only loopback inside none namespace; virtual display stays inside worker. Official Claude installed only after bridge via proxy (never download from host). Store home in app-named Docker volume; bind selected project only, not host credentials/Docker socket. No external network sidecars.
+- [x] Use packaged worker binary in image; remote Claude URL handled by isolated xdg-open/browser. Client state persistent; stdout bridge protocol never logs text.
+- [x] Integration isolation test in OrbStack: no direct IPv4/IPv6/DNS, positive stream forwarding to controlled fixture through stdio, after host pipe kill negative egress and preserved local state; compare host normal networking unaffected. No provider calls.
+- [x] Tests/race and whole suite PASS; report and commit.
 
 ### Task 4: Secure local UI, launchers and distribution
 
 **Files:** internal/desktop/ui/*, internal/desktop/web/*, cmd/relay-desktop/*, scripts/build-desktop.sh, DESIGN.md, UX-CONTRACT.md, README.md.
 **Consumes:** Task3 Controller. UI matches approved prototype `.superpowers/brainstorm/20322-1794576471/content/desktop-wizard-v1.html` with real asynchronous state and no simulated success.
-- [ ] RED tests for bootstrap token/session/Host/Origin/CSRF, body bounds, credentials never returned, duplicate mutations, cancellation; routes status/connect/trust/install/reconnect/disconnect/launch/browser/check/quit.
-- [ ] Implement loopback random-port server, embedded UI, cookie/CSRF security and CSP. App opens only local UI; browser auth noVNC proxied via bridge local/browser with session protection. No secrets browser storage/URL. Clear stages and actionable errors in Russian.
-- [ ] Implement OS launch adapters: external terminal runs own binary `--terminal <validated profile ID>` which executes docker exec -it official claude with session-id/resume, no secret argv. Missing terminal/runtime explains installation; ordinary host Claude is never launched as fallback.
-- [ ] Build .app (mac), .exe GUI (Windows), Linux executable+desktop launcher. Bundle server sources and worker binary/context; build server archive before app. No public release URL fabricated; unsigned beta labeled.
-- [ ] Browser E2E real/local fixture success/failure/reconnect/keyboard/narrow/theme; no fake production progress. Native profile/session persistence tested.
-- [ ] Fresh task review; address significant findings; commit.
+- [x] RED tests for bootstrap token/session/Host/Origin/CSRF, body bounds, credentials never returned, duplicate mutations, cancellation; routes status/connect/trust/install/reconnect/disconnect/launch/browser/check/quit.
+- [x] Implement loopback random-port server, embedded UI, cookie/CSRF security and CSP. App opens only local UI; browser auth noVNC proxied via bridge local/browser with session protection. No secrets browser storage/URL. Clear stages and actionable errors in Russian.
+- [x] Implement OS launch adapters: external terminal runs own binary `--terminal <validated profile ID>` which executes docker exec -it official claude with session-id/resume, no secret argv. Missing terminal/runtime explains installation; ordinary host Claude is never launched as fallback.
+- [x] Build .app (mac), .exe GUI (Windows), Linux executable+desktop launcher. Bundle server sources and worker binary/context; build server archive before app. No public release URL fabricated; unsigned beta labeled.
+- [x] Browser E2E real/local fixture success/failure/reconnect/keyboard/narrow/theme; no fake production progress. Native profile/session persistence tested.
+- [x] Fresh task review; address significant findings; commit.
 
 ### Task 5: Whole-system verification and release handoff
 
