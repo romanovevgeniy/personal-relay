@@ -10,3 +10,10 @@ dist/
 .client-*.env
 .install.lock/
 *.log
+/internal/desktop/ui/assets/server.tar.gz
+/internal/desktop/ui/assets/worker-amd64
+/internal/desktop/ui/assets/worker-arm64
+/internal/desktop/ui/assets/Dockerfile
+/internal/desktop/ui/assets/start.sh
+/internal/desktop/ui/assets/launch.sh
+/internal/desktop/ui/assets/xdg-open
