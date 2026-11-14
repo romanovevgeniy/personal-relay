@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -61,6 +62,54 @@ func run(args []string) error {
 		}
 		root = filepath.Join(absolute, "profiles")
 	}
+	// Canonicalize the existing parent to make symlink aliases share one lock.
+	dataRoot := filepath.Dir(root)
+	if e = os.MkdirAll(dataRoot, 0700); e != nil {
+		return e
+	}
+	dataRoot, e = filepath.EvalSymlinks(dataRoot)
+	if e != nil {
+		return e
+	}
+	dataRoot, e = filepath.Abs(dataRoot)
+	if e != nil {
+		return e
+	}
+	root = filepath.Join(dataRoot, "profiles")
+	owner, e := acquireOwner(dataRoot)
+	if e != nil {
+		return errors.New("не удалось защитить папку приложения")
+	}
+	if !owner.primary() {
+		path := *bootstrapFile
+		if path == "" {
+			id, err := ipcID()
+			if err != nil {
+				return err
+			}
+			path = filepath.Join(owner.dir, "window-"+id+".html")
+		}
+		path, e = filepath.Abs(path)
+		if e != nil {
+			return e
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		e = owner.reopen(ctx, path)
+		cancel()
+		if e == nil {
+			if !*noOpen {
+				return openBrowser(path)
+			}
+			return nil
+		}
+		// The old process may have exited during the request. Re-elect through the
+		// OS lock, never through stale PID or port metadata.
+		owner, e = acquireOwner(dataRoot)
+		if e != nil || !owner.primary() {
+			return errors.New("работающее приложение не ответило; повторите запуск")
+		}
+	}
+	defer owner.Close()
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		return errors.New("не удалось открыть локальный интерфейс")
@@ -87,6 +136,32 @@ func run(args []string) error {
 	}
 	defer cleanup()
 	secure.OnBootstrap = cleanup
+	ownerCtx, stopOwner := context.WithCancel(context.Background())
+	ownerDone := make(chan struct{})
+	defer func() { stopOwner(); <-ownerDone; secure.CloseBootstraps() }()
+	go func() {
+		defer close(ownerDone)
+		owner.serve(ownerCtx, func(path string) error {
+			// Reserve the private file first. A failed O_EXCL must never register a
+			// cleanup capable of deleting a pre-existing user file.
+			f, e := createPrivate(path)
+			if e != nil {
+				return e
+			}
+			remove := func() { _ = os.Remove(path) }
+			token, e := secure.IssueBootstrap(remove)
+			if e == nil {
+				e = writeBootstrapContents(f, listener.Addr().String(), token)
+			}
+			if ce := f.Close(); e == nil {
+				e = ce
+			}
+			if e != nil {
+				remove()
+			}
+			return e
+		})
+	}()
 	srv := &http.Server{Handler: secure, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	serveErrors := make(chan error, 1)
 	go func() { serveErrors <- srv.Serve(listener) }()
@@ -145,8 +220,7 @@ func writeBootstrap(path, address, token string) (string, func(), error) {
 		}
 		return "", nil, e
 	}
-	target := "http://" + address + "/#" + token
-	_, e = fmt.Fprintf(f, "<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><meta http-equiv=refresh content=\"0;url=%s\"><title>Открываем Relay</title>", html.EscapeString(target))
+	e = writeBootstrapContents(f, address, token)
 	if ce := f.Close(); e == nil {
 		e = ce
 	}
@@ -155,6 +229,11 @@ func writeBootstrap(path, address, token string) (string, func(), error) {
 		return "", nil, e
 	}
 	return path, cleanup, nil
+}
+func writeBootstrapContents(w io.Writer, address, token string) error {
+	target := "http://" + address + "/#" + token
+	_, e := fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><meta http-equiv=refresh content=\"0;url=%s\"><title>Открываем Relay</title>", html.EscapeString(target))
+	return e
 }
 func openBrowser(path string) error {
 	abs, e := filepath.Abs(path)

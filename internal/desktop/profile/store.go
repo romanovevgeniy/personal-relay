@@ -19,6 +19,7 @@ var idPattern = regexp.MustCompile(`^[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?$`)
 func ValidID(id string) bool { return len(id) <= 48 && idPattern.MatchString(id) }
 
 type Settings struct {
+	Stage         string `json:"stage,omitempty"`
 	ID            string `json:"id"`
 	Project       string `json:"project"`
 	Image         string `json:"image"`
@@ -85,6 +86,9 @@ func (s *Store) Save(p Settings) error {
 	defer os.Remove(f.Name())
 	if e = securePath(f.Name(), false); e == nil {
 		_, e = f.Write(b)
+	}
+	if e == nil {
+		e = f.Sync()
 	}
 	if ce := f.Close(); e == nil {
 		e = ce
@@ -192,4 +196,20 @@ func NewSessionID() (string, error) {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
+}
+
+// PrivateDirectory creates and protects a current-user-only directory for local
+// owner IPC. Reject a symlink rather than changing another directory's access.
+func PrivateDirectory(path string) error {
+	if e := os.MkdirAll(path, 0700); e != nil {
+		return e
+	}
+	st, e := os.Lstat(path)
+	if e != nil {
+		return e
+	}
+	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return errors.New("unsafe private directory")
+	}
+	return securePath(path, true)
 }

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSessionBoundary(t *testing.T) {
@@ -136,7 +137,7 @@ func TestBrowserUpgradeRequiresSessionAndOrigin(t *testing.T) {
 			r.Header.Set("Origin", origin)
 		}
 		if authenticated {
-			r.AddCookie(&http.Cookie{Name: cookieName, Value: s.session})
+			r.AddCookie(&http.Cookie{Name: s.cookie, Value: s.session})
 		}
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, r)
@@ -153,5 +154,53 @@ func TestBrowserUpgradeRequiresSessionAndOrigin(t *testing.T) {
 	}
 	if w := req("http://127.0.0.1:12345", true); w.Code != 204 || !called {
 		t.Fatal(w.Code)
+	}
+}
+
+func TestReopenBootstrapKeepsExistingSessionAndExpires(t *testing.T) {
+	s, _ := New("127.0.0.1:23456", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	exchange := func(token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:23456/bootstrap", strings.NewReader(`{"token":"`+token+`"}`))
+		r.Header.Set("Origin", "http://127.0.0.1:23456")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	first := exchange(s.BootstrapToken())
+	cookie := first.Result().Cookies()[0]
+	token, e := s.IssueBootstrap(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	second := exchange(token)
+	if second.Code != 200 || second.Result().Cookies()[0].Value != cookie.Value {
+		t.Fatal("reopen replaced existing session")
+	}
+	if exchange(token).Code != 403 {
+		t.Fatal("reopen replay accepted")
+	}
+	r := httptest.NewRequest("GET", "http://127.0.0.1:23456/api/status", nil)
+	r.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatal("first UI lost authentication")
+	}
+	expiredCleaned := false
+	expired, _ := s.IssueBootstrap(func() { expiredCleaned = true })
+	s.mu.Lock()
+	entry := s.bootstraps[expired]
+	entry.expires = time.Now().Add(-time.Second)
+	s.bootstraps[expired] = entry
+	s.mu.Unlock()
+	if exchange(expired).Code != 403 {
+		t.Fatal("expired bootstrap accepted")
+	}
+	if !expiredCleaned {
+		t.Fatal("expired exchange lost private file cleanup")
+	}
+	other, _ := New("127.0.0.1:34567", http.NotFoundHandler())
+	if other.cookie == s.cookie {
+		t.Fatal("cross-dir session cookie collision")
 	}
 }

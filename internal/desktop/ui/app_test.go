@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"personal-relay/internal/desktop/profile"
+	workerruntime "personal-relay/internal/desktop/runtime"
 )
 
 func TestStatusDoesNotExposeCredentials(t *testing.T) {
@@ -132,5 +133,42 @@ func TestSavePolicyUpdatesOnlyAfterSuccessfulSave(t *testing.T) {
 	fixture.failSave = true
 	if err := a.savePolicy(fixture, false); err == nil || !a.memoryOnly {
 		t.Fatal("failed save changed policy")
+	}
+}
+
+type unavailableReadVault struct{ deletes int }
+
+func (*unavailableReadVault) Get(string) (string, error) { return "", errors.New("temporarily locked") }
+func (*unavailableReadVault) Set(string, string) error   { return nil }
+func (v *unavailableReadVault) Delete(string) error      { v.deletes++; return nil }
+func TestVaultReadFailureDoesNotChangeReconnectPolicy(t *testing.T) {
+	vault := &unavailableReadVault{}
+	store := profile.New(t.TempDir(), vault)
+	p := profile.Settings{ID: "vault-policy", Project: t.TempDir(), Image: "worker:test", SessionID: "d33e23d3-93e0-4421-a4a6-931dfe170681", Host: "server", User: "owner", Port: 22, Mode: "subscription", SecretStorage: "vault"}
+	if e := store.Save(p); e != nil {
+		t.Fatal(e)
+	}
+	app := NewApp(store, nil, nil)
+	m, e := workerruntime.New(workerruntime.Config{ID: p.ID, Project: p.Project, Image: p.Image})
+	if e != nil {
+		t.Fatal(e)
+	}
+	p.Project = m.Config.Project
+	if e = store.Save(p); e != nil {
+		t.Fatal(e)
+	}
+	_, needs, e := app.restoreProfile(context.Background(), p, m)
+	if e != nil || !needs {
+		t.Fatalf("expected credential re-entry: %v", e)
+	}
+	if !app.needsCredentials || app.memoryOnly {
+		t.Fatal("temporary read failure changed explicit vault policy")
+	}
+	if vault.deletes != 0 {
+		t.Fatal("vault secret deleted")
+	}
+	after, e := store.Load(p.ID)
+	if e != nil || after.SecretStorage != "vault" {
+		t.Fatalf("policy changed %+v %v", after, e)
 	}
 }

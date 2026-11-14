@@ -12,14 +12,22 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 const cookieName = "relay_session"
+
+type bootstrapGrant struct {
+	expires time.Time
+	cleanup func()
+}
 
 type Server struct {
 	host, origin, bootstrap, session, csrf string
 	handler                                http.Handler
 	OnBootstrap                            func()
+	cookie                                 string
+	bootstraps                             map[string]bootstrapGrant
 	mu                                     sync.Mutex
 }
 
@@ -41,7 +49,7 @@ func New(host string, handler http.Handler) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{host: host, origin: "http://" + host, bootstrap: token, session: session, csrf: csrf, handler: handler}, nil
+	return &Server{host: host, origin: "http://" + host, bootstrap: token, session: session, csrf: csrf, handler: handler, cookie: cookieName + "_" + session[:16], bootstraps: map[string]bootstrapGrant{token: {expires: time.Now().Add(2 * time.Minute)}}}, nil
 }
 func randomToken() (string, error) {
 	b := make([]byte, 32)
@@ -56,6 +64,42 @@ func equal(a, b string) bool {
 
 // BootstrapToken is delivered only in the initial URL fragment, never a query.
 func (s *Server) BootstrapToken() string { s.mu.Lock(); defer s.mu.Unlock(); return s.bootstrap }
+
+// IssueBootstrap is called only by the owner-only local IPC service. Grants
+// expire independently and do not rotate the session/CSRF used by existing tabs.
+func (s *Server) IssueBootstrap(cleanup func()) (string, error) {
+	token, e := randomToken()
+	if e != nil {
+		return "", e
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, grant := range s.bootstraps {
+		if time.Now().After(grant.expires) {
+			delete(s.bootstraps, key)
+			if grant.cleanup != nil {
+				grant.cleanup()
+			}
+		}
+	}
+	if len(s.bootstraps) >= 64 {
+		return "", errors.New("too many pending windows")
+	}
+	s.bootstraps[token] = bootstrapGrant{expires: time.Now().Add(2 * time.Minute), cleanup: cleanup}
+	return token, nil
+}
+
+// CloseBootstraps removes unconsumed private launch files on clean shutdown.
+func (s *Server) CloseBootstraps() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, g := range s.bootstraps {
+		delete(s.bootstraps, key)
+		if g.cleanup != nil {
+			g.cleanup()
+		}
+	}
+}
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -71,7 +115,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	protected := r.URL.Path == "/session" || strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/browser" || strings.HasPrefix(r.URL.Path, "/browser/")
 	if protected {
-		c, err := r.Cookie(cookieName)
+		c, err := r.Cookie(s.cookie)
 		if err != nil || !equal(c.Value, s.session) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
@@ -115,19 +159,27 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	valid := equal(body.Token, s.bootstrap)
-	if valid {
+	grant, present := s.bootstraps[body.Token]
+	valid := present && time.Now().Before(grant.expires)
+	delete(s.bootstraps, body.Token)
+	initial := equal(body.Token, s.bootstrap)
+	if valid && initial {
 		s.bootstrap = ""
 	}
 	s.mu.Unlock()
+	// Consume/expire the grant and its private file together. An expired
+	// exchange must not detach the cleanup from the pending grant map.
+	if present && initial && s.OnBootstrap != nil {
+		s.OnBootstrap()
+	}
+	if present && grant.cleanup != nil {
+		grant.cleanup()
+	}
 	if !valid {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
-	if s.OnBootstrap != nil {
-		s.OnBootstrap()
-	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: s.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		CSRF string `json:"csrf"`

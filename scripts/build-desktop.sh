@@ -47,8 +47,12 @@ Terminal=false
 Categories=Development;Network;
 DESKTOP
   cat > "$linux/README.txt" <<'TEXT'
-Relay Beta, неподписанная сборка. Поместите relay-desktop в каталог из PATH,
-а relay-desktop.desktop — в ~/.local/share/applications. Требуется локальный Docker.
+Relay Beta, неподписанная сборка. Распакуйте архив и запустите ./relay-desktop
+из этой папки: откроется мастер в браузере. Требуется запущенный локальный Docker
+и Ubuntu 24.04 с SSH-доступом. После закрытия вкладки запустите файл снова.
+Для завершения соединения используйте кнопку «Завершить Relay».
+Необязательно: для запуска из меню поместите relay-desktop в каталог из PATH,
+а relay-desktop.desktop — в ~/.local/share/applications.
 TEXT
   tar -czf "$ROOT/dist/relay-desktop-linux-$arch-beta-unsigned.tar.gz" -C "$linux" relay-desktop relay-desktop.desktop README.txt
 done

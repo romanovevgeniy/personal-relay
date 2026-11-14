@@ -41,6 +41,7 @@ type Controller struct {
 	session     *bridge.Session
 	store       *profile.Store
 	profileID   string
+	stage       string
 	memoryOnly  bool
 	credentials remote.Credentials
 	deployment  remote.Deployment
@@ -176,9 +177,34 @@ func (c *Controller) Install(ctx context.Context) error {
 	if client == nil || c.manager == nil || len(c.bundle) == 0 {
 		return errors.New("connection or installation bundle unavailable")
 	}
+	c.mu.Lock()
+	store, memory, stage := c.store, c.memoryOnly, c.stage
+	c.mu.Unlock()
+	if stage == "remote-ready" {
+		return c.recover(ctx)
+	}
+	if store != nil {
+		if e := c.saveProfile(store, memory); e != nil {
+			return e
+		}
+	}
 	c.event("installing")
 	info, e := client.Provision(ctx, d, c.bundle, func(string) {})
 	if e == nil {
+		c.mu.Lock()
+		c.info = info
+		c.stage = "remote-ready"
+		c.mu.Unlock()
+		// The durable identity was saved before provisioning; commit the confirmed
+		// remote stage before verification or any local worker side effect.
+		if store != nil {
+			c.event("saving")
+			e = c.saveProfile(store, memory)
+		}
+		if e != nil {
+			return errors.New("could not save confirmed deployment checkpoint; retry the existing profile")
+		}
+		c.event("installing")
 		e = client.Verify(ctx, info)
 	}
 	if e != nil {
@@ -310,27 +336,7 @@ func (c *Controller) Reconnect(ctx context.Context) error {
 	if e := c.connect(ctx); e != nil {
 		return e
 	}
-	c.mu.Lock()
-	client, info, d := c.client, c.info, c.deployment
-	c.mu.Unlock()
-	if info.Version == "" {
-		c.close()
-		return errors.New("installation information unavailable")
-	}
-	if e := client.Verify(ctx, info); e != nil {
-		c.close()
-		return errors.New("remote verification failed")
-	}
-	if c.manager == nil {
-		c.close()
-		return errors.New("worker unavailable")
-	}
-	c.event("starting-worker")
-	if e := c.manager.Create(ctx); e != nil {
-		c.close()
-		return e
-	}
-	return c.attach(ctx, client, info, d)
+	return c.recover(ctx)
 }
 func (c *Controller) Launch(ctx context.Context, action string, tty bool, in io.Reader, out, errout io.Writer) error {
 	c.mu.Lock()
@@ -407,17 +413,35 @@ func NewStored(m *workerruntime.Manager, bundle []byte, store *profile.Store, id
 	c.store = store
 	c.profileID = id
 	c.memoryOnly = memoryOnly
+	c.stage = p.Stage
 	c.sessionID = p.SessionID
 	c.credentials = secrets.Credentials
 	c.deployment = secrets.Deployment
 	c.info = secrets.Info
 	return c, nil
 }
+
+// ConfigureCheckpoint must succeed before the first remote side effect. Only
+// non-secret identity/stage enters JSON; credentials follow the explicit policy.
+func (c *Controller) ConfigureCheckpoint(store *profile.Store, memoryOnly bool) error {
+	if e := c.begin(); e != nil {
+		return e
+	}
+	defer c.op.Unlock()
+	c.mu.Lock()
+	c.stage = "pending"
+	c.info = remote.Info{APIPort: c.deployment.APIPort, TunnelPort: c.deployment.TunnelPort, Version: "1"}
+	c.mu.Unlock()
+	return c.saveProfile(store, memoryOnly)
+}
 func (c *Controller) SaveProfile(store *profile.Store, memoryOnly bool) error {
 	if e := c.begin(); e != nil {
 		return e
 	}
 	defer c.op.Unlock()
+	return c.saveProfile(store, memoryOnly)
+}
+func (c *Controller) saveProfile(store *profile.Store, memoryOnly bool) error {
 	if store == nil || c.manager == nil {
 		return errors.New("profile store or worker unavailable")
 	}
@@ -431,7 +455,7 @@ func (c *Controller) SaveProfile(store *profile.Store, memoryOnly bool) error {
 		return e
 	}
 	cfg := c.manager.Config
-	p := profile.Settings{ID: cfg.ID, Project: cfg.Project, Image: cfg.Image, SessionID: c.sessionID, Host: c.credentials.Host, User: c.credentials.User, Port: c.credentials.Port, Fingerprint: c.credentials.Fingerprint, Mode: c.deployment.Mode, APIPort: c.info.APIPort, TunnelPort: c.info.TunnelPort}
+	p := profile.Settings{Stage: c.stage, ID: cfg.ID, Project: cfg.Project, Image: cfg.Image, SessionID: c.sessionID, Host: c.credentials.Host, User: c.credentials.User, Port: c.credentials.Port, Fingerprint: c.credentials.Fingerprint, Mode: c.deployment.Mode, APIPort: c.info.APIPort, TunnelPort: c.info.TunnelPort}
 	if e = store.SaveCredentials(p, string(b), memoryOnly); e != nil {
 		return e
 	}
@@ -457,7 +481,8 @@ func NewRestored(m *workerruntime.Manager, bundle []byte, store *profile.Store, 
 	c := New(m, bundle)
 	c.store = store
 	c.profileID = id
-	c.memoryOnly = true
+	c.memoryOnly = p.SecretStorage == "memory"
+	c.stage = p.Stage
 	c.sessionID = p.SessionID
 	c.credentials = remote.Credentials{Host: p.Host, User: p.User, Port: p.Port, Fingerprint: p.Fingerprint}
 	c.deployment = remote.Deployment{ID: id, Mode: p.Mode, APIPort: p.APIPort, TunnelPort: p.TunnelPort}
@@ -471,6 +496,9 @@ func (c *Controller) Recover(ctx context.Context) error {
 		return e
 	}
 	defer c.op.Unlock()
+	return c.recover(ctx)
+}
+func (c *Controller) recover(ctx context.Context) error {
 	c.mu.Lock()
 	client, d, info, state := c.client, c.deployment, c.info, c.state
 	c.mu.Unlock()
@@ -491,6 +519,19 @@ func (c *Controller) Recover(ctx context.Context) error {
 	}
 	d.TunnelToken = tunnel
 	d.GatewayToken = gateway
+
+	c.mu.Lock()
+	c.deployment = d
+	c.stage = "remote-ready"
+	store, memory := c.store, c.memoryOnly
+	c.mu.Unlock()
+	if store != nil {
+		c.event("saving")
+		if e = c.saveProfile(store, memory); e != nil {
+			return e
+		}
+	}
+	c.event("recovering")
 	if e = client.Verify(ctx, info); e != nil {
 		c.close()
 		return errors.New("remote verification failed")
@@ -500,9 +541,6 @@ func (c *Controller) Recover(ctx context.Context) error {
 		c.close()
 		return e
 	}
-	c.mu.Lock()
-	c.deployment = d
-	c.mu.Unlock()
 	return c.attach(ctx, client, info, d)
 }
 

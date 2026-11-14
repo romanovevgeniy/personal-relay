@@ -355,7 +355,19 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if e = m.Build(ctx, dir); e != nil {
 				return e
 			}
+			a.op.progress("saving")
+			if e = c.ConfigureCheckpoint(a.store, memory); e != nil {
+				return e
+			}
+			// Once the identity is durable, every retry follows this profile, including
+			// a local worker failure after successful server provisioning.
+			a.mu.Lock()
+			a.restored = true
+			a.mu.Unlock()
 			if e = c.Install(ctx); e != nil {
+				a.mu.Lock()
+				a.needsCredentials = c.Status().State == "disconnected"
+				a.mu.Unlock()
 				return e
 			}
 			a.op.progress("saving")
@@ -398,32 +410,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if e != nil {
 				return e
 			}
-			c, e := controller.NewStored(m, a.bundle, a.store, p.ID, false)
-			needs := false
+			c, needs, e := a.restoreProfile(ctx, p, m)
 			if e != nil {
-				c, e = controller.NewRestored(m, a.bundle, a.store, p.ID)
-				if e != nil {
-					return e
-				}
-				needs = true
+				return e
 			}
-			a.mu.Lock()
-			old := a.ctrl
-			a.mu.Unlock()
-			if old != nil {
-				if e = old.Disconnect(ctx); e != nil {
-					return e
-				}
-			}
-			a.mu.Lock()
-			a.ctrl = c
-			a.manager = m
-			a.id = p.ID
-			a.mode = p.Mode
-			a.restored = true
-			a.needsCredentials = needs
-			a.memoryOnly = needs
-			a.mu.Unlock()
 			c.SetProgress(func(e controller.Event) { a.op.progress(e.Phase) })
 			if needs {
 				return nil
@@ -516,6 +506,38 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// restoreProfile separates persisted credential policy from temporary vault
+// availability. Re-entering SSH authorizes recovery, not forgetting the vault.
+func (a *App) restoreProfile(ctx context.Context, p profile.Settings, m *workerruntime.Manager) (*controller.Controller, bool, error) {
+	c, e := controller.NewStored(m, a.bundle, a.store, p.ID, false)
+	needs := false
+	if e != nil {
+		c, e = controller.NewRestored(m, a.bundle, a.store, p.ID)
+		if e != nil {
+			return nil, false, e
+		}
+		needs = true
+	}
+	a.mu.Lock()
+	old := a.ctrl
+	a.mu.Unlock()
+	if old != nil {
+		if e = old.Disconnect(ctx); e != nil {
+			return nil, false, e
+		}
+	}
+	a.mu.Lock()
+	a.ctrl = c
+	a.manager = m
+	a.id = p.ID
+	a.mode = p.Mode
+	a.restored = true
+	a.needsCredentials = needs
+	a.memoryOnly = p.SecretStorage == "memory"
+	a.mu.Unlock()
+	return c, needs, nil
 }
 
 // ListProfiles exposes only validated profile identifiers and non-secret settings.
