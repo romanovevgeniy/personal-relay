@@ -21,7 +21,7 @@ fixture(){
   local dir="$TEST_ROOT/$1"
   mkdir -p "$dir/deploy"
   cp "$ROOT/install.sh" "$dir/"
-  cp "$ROOT/deploy/"* "$dir/deploy/"
+  cp "$ROOT/deploy/"*.yaml "$ROOT/deploy/Caddyfile" "$dir/deploy/"
   printf '%s' "$dir"
 }
 fail(){ echo "FAIL: $*" >&2; exit 1; }
