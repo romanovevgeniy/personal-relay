@@ -31,7 +31,9 @@ for mode in api subscription both; do
  printf '%s\n' "$key" > "$TEST_ROOT/key"
  bash "$dir/install.sh" --mode "$mode" --domain relay.example.com --api-key-file "$TEST_ROOT/key" > "$dir/output" 2>&1 || { cat "$dir/output"; fail "$mode install"; }
  test -s "$dir/.env" || fail 'missing env'
- test "$(stat -f %Lp "$dir/.env" 2>/dev/null || stat -c %a "$dir/.env")" = 600 || fail 'unsafe file permissions'
+ permissions=$(stat -c %a "$dir/.env" 2>/dev/null) ||
+   permissions=$(stat -f %Lp "$dir/.env")
+ test "$permissions" = 600 || fail 'unsafe file permissions'
  if [[ $mode != subscription ]]; then
   grep -Fx -- "ANTHROPIC_API_KEY=$key" "$dir/.env" >/dev/null || fail 'secret changed'
   grep -F -- "$key" "$dir/output" && fail 'secret printed'
