@@ -55,3 +55,12 @@ if run >/tmp/out; then exit 1; fi
 		t.Fatalf("ownership checks failed: %v %s", e, out)
 	}
 }
+
+func TestLogSummariesExcludePrivateFields(t *testing.T) {
+	lines := logSummaries(`{"time":"2026-01-01T00:00:00Z","msg":"request","status":401,"route":"private","duration_ms":42}
+{"time":"2026-01-01T00:00:00Z","msg":"private"}
+private`)
+	if len(lines) != 1 || lines[0] != "2026-01-01T00:00:00Z request HTTP 401 (42 ms)" {
+		t.Fatal("unsafe or missing summary")
+	}
+}

@@ -1,5 +1,13 @@
 'use strict';
 const relayEnglish = Object.freeze({
+  "Поддержать проект": "Support Relay",
+  "Поддержать Relay": "Support Relay",
+  "Relay можно пользоваться бесплатно. Звезда на GitHub поможет другим найти проект, а сообщение об ошибке поможет нам его улучшить.": "Relay is free to use. A GitHub star helps others find it. Bug reports help us improve it.",
+  "Поставить звезду на GitHub": "Star on GitHub",
+  "Сообщить об ошибке": "Report an issue",
+  "Перед отправкой отчёта удалите пароли, ключи и другие личные данные.": "Remove passwords, keys and other personal details before submitting a report.",
+  "Закрыть": "Close",
+  "Поддержать через": "Donate via",
   "Версия сервера": "Server version",
   "Доступно обновление": "Update available",
   "Настройки сохранятся. Завершите активные запросы перед обновлением.": "Your settings will be preserved. Finish active requests before updating.",

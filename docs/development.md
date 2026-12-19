@@ -127,3 +127,22 @@ internal/
 Перед PR запустите соответствующие Go/race-проверки; для packaging/runtime —
 реальный Docker regression. Опишите, что изменилось, как проверено и какие
 native/live проверки ещё не выполнены. Не представляйте cross-build как их замену.
+
+## Добровольные донаты
+
+Публичные ссылки задаются в [support.json](../support.json). Файл попадает в Git.
+Не добавляйте ключи API, токены входа, приватные ссылки кабинета или платёжные реквизиты.
+
+- В массив `donations` добавьте до четырёх объектов с полями `name` (название сервиса) и `url` (публичная HTTPS-страница приёма донатов). При пустом массиве доступны только бесплатные действия, а в `.github/FUNDING.yml` нет активных ссылок.
+- После изменения файла выполните из корня репозитория
+
+```bash
+python3 scripts/support.py
+python3 scripts/support.py --check
+python3 -B -m unittest discover -s scripts -p 'test_support.py'
+```
+
+Проверьте изменения в двух README, HTML мастера и `.github/FUNDING.yml`.
+Сохраните их вместе с конфигурацией и пересоберите Desktop. Уже выпущенные приложения
+не загружают ссылки удалённо. Для кнопки Sponsor после добавления донатов проверьте
+[настройки спонсорства репозитория](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository).

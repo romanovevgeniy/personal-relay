@@ -58,3 +58,20 @@ func (c *Controller) UpdateServer(ctx context.Context, id, expected string) erro
 	c.info = next
 	return nil
 }
+
+func (c *Controller) ServerLogs(ctx context.Context, id string) ([]string, error) {
+	if err := c.begin(); err != nil {
+		return nil, err
+	}
+	defer c.op.Unlock()
+	c.mu.Lock()
+	reader, ok := c.client.(interface {
+		ServerLogs(context.Context, string) ([]string, error)
+	})
+	ready := c.state == "ready" && c.deployment.ID == id
+	c.mu.Unlock()
+	if !ready || !ok {
+		return nil, errors.New("server logs unavailable")
+	}
+	return reader.ServerLogs(ctx, id)
+}

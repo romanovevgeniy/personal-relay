@@ -9,7 +9,7 @@
 > **Local beta.** Build from source. Public installers are pending. The build script targets
 > macOS, Windows and Linux on amd64 and arm64. Live checks have covered macOS with
 > OrbStack and Ubuntu arm64. Real Claude sign-in, native platform coverage and
-> application signing are still pending. The wizard supports Russian and English. Detailed guides are in Russian.
+> application signing are still pending. The wizard and VPS guide support Russian and English. Other guides are in Russian.
 
 ## What Relay does
 
@@ -31,7 +31,7 @@
 You need a local Docker daemon, a project folder and SSH access to an Ubuntu 24.04
 server with root or sudo privileges. On macOS, use Docker Desktop or OrbStack.
 For one installation we recommend **2 vCPUs, 4 GB RAM, 30 GB SSD and a static IPv4 address**.
-Desktop uses SSH and requires no domain. See [VPS requirements](docs/vps.md).
+Desktop uses SSH and requires no domain. See [VPS requirements](docs/vps.en.md).
 
 1. [Build the desktop archives](#development). Extract the archive in `dist/` for your OS and CPU. Open `Relay.app` on macOS, `relay-desktop.exe` on Windows or `./relay-desktop` on Linux.
 2. Choose **English** in the header or keep the default Russian. Click **Проверить Docker** (Check Docker). Enter your SSH details, choose a project folder and select an access method.
@@ -46,6 +46,34 @@ Use **Завершить Relay** (Quit Relay) to stop the service.
 ### Updating a Desktop-managed server
 
 Open a newer Desktop build and reconnect to your saved profile. The wizard compares the running server with the bundled version. For older or unversioned installations, finish active requests, choose **Update server** and confirm. **Later** postpones the update. Switching containers can interrupt requests. Relay reuses the server configuration and attempts rollback if verification fails. Reconnect to check the installed version if the result is unclear.
+
+### Command-line client
+
+Use the same profiles and Docker worker as Desktop from a terminal. Build from the
+full repository with Go 1.27+, Bash and tar on the machine that holds your project.
+
+```bash
+bash scripts/build-desktop.sh --cli
+./dist/relay-cli
+```
+
+Choose English or Russian and follow the numbered prompts. The wizard checks Docker,
+helps you connect to a VPS and lets you review settings before installation. Select an
+existing Desktop profile to reconnect. For direct commands, use
+
+```bash
+./dist/relay-cli doctor
+./dist/relay-cli profile list
+./dist/relay-cli status --json
+```
+
+For a new server, replace the example host and project path before running
+`./dist/relay-cli init --name work --host vps.example.com --project ~/projects/work`.
+Verify the SSH fingerprint with your provider before confirming. For an existing
+Desktop profile use `./dist/relay-cli connect ID`. Start Claude Code with
+`./dist/relay-cli claude` or add `--resume`. Use `browser` in a second terminal
+for graphical sign-in and `quit` to stop the shared backend.
+[All CLI commands (Russian)](docs/cli.md).
 
 ### Server only
 
@@ -65,6 +93,23 @@ bash install.sh
 
 A manual installation leaves client network isolation up to you.
 See [server setup and maintenance](docs/server.md).
+
+### Build the server from source on your VPS
+
+The installer above already builds from source via Docker Compose. For a build only,
+clone the repository or extract `personal-relay.tar.gz` and run **one** command
+from its root instead of running `install.sh`.
+
+| Command | Requires | Output |
+| --- | --- | --- |
+| `bash scripts/build-server.sh` | Bash and Go 1.27+ | Native executable `dist/relay` |
+| `bash scripts/build-server.sh --docker` | Bash and Docker Engine | Local image `personal-relay:source` |
+
+Neither command starts a service or modifies your deployment configuration.
+The native executable reads environment variables directly. It does not load
+`.env` automatically. For a local test, bind enabled listeners to
+`127.0.0.1` using `LISTEN_ADDR` and `TUNNEL_ADDR`.
+See the [standalone example](docs/server.md#самостоятельная-сборка-на-vps).
 
 ## Request path
 
@@ -96,6 +141,14 @@ the worker has no direct fallback. Relay never automatically retries model reque
 
 See the [isolation decision](docs/decisions/0001-desktop-isolation.md) and [verification report](docs/desktop-verification.md).
 
+## Support Relay
+
+Relay is free to use. A GitHub star helps others find it. If something breaks, share the steps to reproduce it and your OS version. Remove credentials and personal details first.
+
+<!-- support:actions -->
+[Star on GitHub](https://github.com/romanovevgeniy/personal-relay) · [Report an issue](https://github.com/romanovevgeniy/personal-relay/issues/new)
+<!-- /support:actions -->
+
 ## Development
 
 Use Go 1.27+, Bash, tar and zip. Python 3 verifies the archives. Integration tests also require Docker.
@@ -113,11 +166,11 @@ A plain `go run ./cmd/relay-desktop` opens the UI without the embedded component
 
 ## Documentation
 
-The [documentation index](docs/README.md) and the following guides are in Russian.
+The [documentation index](docs/README.md) and detailed guides are in Russian. The [VPS guide](docs/vps.en.md) is also available in English.
 
 | Guide | Topics |
 | --- | --- |
-| [Choosing a VPS](docs/vps.md) | Resources, Ubuntu, SSH, ports and server location |
+| [Choosing a VPS](docs/vps.en.md) | Resources, Ubuntu, SSH, ports and server location |
 | [First steps](docs/getting-started.md) | Setup, sign-in, new sessions and recovery |
 | [Architecture](docs/architecture.md) | Components, data flow and trust boundaries |
 | [Server](docs/server.md) | Manual installation, API, CONNECT, updates and configuration |

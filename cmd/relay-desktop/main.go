@@ -24,6 +24,9 @@ import (
 	"personal-relay/internal/desktop/web"
 )
 
+// Set by the standalone console build. Both entry points use the same owner.
+var cliDefault string
+
 func main() {
 	if e := run(os.Args[1:]); e != nil {
 		fmt.Fprintln(os.Stderr, "Relay:", e)
@@ -44,6 +47,13 @@ func run(args []string) error {
 			return e
 		}
 		return ui.RunTerminal(context.Background(), args, profile.New(root, nil))
+	}
+	if len(args) > 0 && args[0] == "--backend" {
+		args = args[1:]
+	} else if cliDefault == "1" {
+		return runCLI(args, root)
+	} else if len(args) > 0 && args[0] == "cli" {
+		return runCLI(args[1:], root)
 	}
 	flags := flag.NewFlagSet("relay-desktop", flag.ContinueOnError)
 	dataDir := flags.String("data-dir", "", "папка данных")
@@ -151,7 +161,8 @@ func run(args []string) error {
 			remove := func() { _ = os.Remove(path) }
 			token, e := secure.IssueBootstrap(remove)
 			if e == nil {
-				e = writeBootstrapContents(f, listener.Addr().String(), token)
+				browser := filepath.Dir(path) == owner.dir && strings.HasPrefix(filepath.Base(path), "browser-")
+				e = writeWindow(f, listener.Addr().String(), token, browser)
 			}
 			if ce := f.Close(); e == nil {
 				e = ce
@@ -231,8 +242,14 @@ func writeBootstrap(path, address, token string) (string, func(), error) {
 	return path, cleanup, nil
 }
 func writeBootstrapContents(w io.Writer, address, token string) error {
-	target := "http://" + address + "/#" + token
-	_, e := fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><meta http-equiv=refresh content=\"0;url=%s\"><title>Открываем Relay</title>", html.EscapeString(target))
+	return writeWindow(w, address, token, false)
+}
+func writeWindow(w io.Writer, address, token string, browser bool) error {
+	target := url.URL{Scheme: "http", Host: address, Path: "/", Fragment: token}
+	if browser {
+		target.RawQuery = "browser=1"
+	}
+	_, e := fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><meta http-equiv=refresh content=\"0;url=%s\"><title>Открываем Relay</title>", html.EscapeString(target.String()))
 	return e
 }
 func openBrowser(path string) error {

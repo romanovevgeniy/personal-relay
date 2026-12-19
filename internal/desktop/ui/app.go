@@ -40,17 +40,18 @@ func NewApp(store *profile.Store, bundle []byte, quit func()) *App {
 }
 
 type connectInput struct {
-	Host         string `json:"host"`
-	User         string `json:"user"`
-	Port         int    `json:"port"`
-	Password     string `json:"password"`
-	PrivateKey   string `json:"privateKey"`
-	Passphrase   string `json:"passphrase"`
-	SudoPassword string `json:"sudoPassword"`
-	Project      string `json:"project"`
-	Mode         string `json:"mode"`
-	APIKey       string `json:"apiKey"`
-	MemoryOnly   *bool  `json:"memoryOnly"`
+	TargetID     *string `json:"targetID,omitempty"`
+	Host         string  `json:"host"`
+	User         string  `json:"user"`
+	Port         int     `json:"port"`
+	Password     string  `json:"password"`
+	PrivateKey   string  `json:"privateKey"`
+	Passphrase   string  `json:"passphrase"`
+	SudoPassword string  `json:"sudoPassword"`
+	Project      string  `json:"project"`
+	Mode         string  `json:"mode"`
+	APIKey       string  `json:"apiKey"`
+	MemoryOnly   *bool   `json:"memoryOnly"`
 }
 
 func (v connectInput) memoryOnly() bool { return v.MemoryOnly == nil || *v.MemoryOnly }
@@ -59,16 +60,20 @@ type idInput struct {
 	ID string `json:"id"`
 }
 type trustInput struct {
+	ID          string `json:"id,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 }
 type saveInput struct {
 	MemoryOnly bool `json:"memoryOnly"`
 }
 type launchInput struct {
+	ID     string `json:"id,omitempty"`
 	Action string `json:"action"`
 	Mode   string `json:"mode"`
 }
-type publicStatus struct {
+
+// PublicStatus is shared by the browser wizard and the console client.
+type PublicStatus struct {
 	ServerVersion    string         `json:"serverVersion,omitempty"`
 	BundleVersion    string         `json:"bundleVersion,omitempty"`
 	CanUpdate        bool           `json:"canUpdate"`
@@ -82,10 +87,10 @@ type publicStatus struct {
 	Operation        operationState `json:"operation"`
 }
 
-func (a *App) status() publicStatus {
+func (a *App) status() PublicStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := publicStatus{State: "disconnected", ID: a.id, Mode: a.mode, NeedsCredentials: a.needsCredentials, Operation: a.op.snapshot(), AssetsReady: len(a.bundle) > 0}
+	s := PublicStatus{State: "disconnected", ID: a.id, Mode: a.mode, NeedsCredentials: a.needsCredentials, Operation: a.op.snapshot(), AssetsReady: len(a.bundle) > 0}
 	if a.ctrl != nil {
 		c := a.ctrl.Status()
 		s.State = c.State
@@ -216,6 +221,16 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		id := a.id
 		mode := a.mode
 		a.mu.Unlock()
+		// An explicit empty target starts a fresh deployment. A saved ID binds
+		// credentials to the profile selected before the CLI prompt.
+		if v.TargetID != nil {
+			if *v.TargetID == "" {
+				restored = false
+			} else if !restored || *v.TargetID != id {
+				bad(w)
+				return
+			}
+		}
 		if restored {
 			if (v.Password == "" && v.PrivateKey == "") || len(v.Password) > 4096 || len(v.PrivateKey) > 64<<10 || len(v.Passphrase) > 4096 || len(v.SudoPassword) > 4096 {
 				bad(w)
@@ -306,9 +321,9 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.mu.Lock()
-		c := a.ctrl
+		c, id := a.ctrl, a.id
 		a.mu.Unlock()
-		if c == nil {
+		if c == nil || (v.ID != "" && v.ID != id) {
 			bad(w)
 			return
 		}
@@ -331,6 +346,27 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		})
+	case "/api/server-logs":
+		var v idInput
+		if DecodeJSON(w, r, &v, 1024) != nil || !profile.ValidID(v.ID) {
+			bad(w)
+			return
+		}
+		a.mu.Lock()
+		c := a.ctrl
+		a.mu.Unlock()
+		if c == nil {
+			bad(w)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		lines, err := c.ServerLogs(ctx, v.ID)
+		if err != nil {
+			bad(w)
+			return
+		}
+		jsonResponse(w, 200, lines)
 	case "/api/update":
 		var v struct {
 			ID      string `json:"id"`
@@ -359,15 +395,15 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return c.UpdateServer(ctx, id, v.Version)
 		})
 	case "/api/install":
-		var empty struct{}
-		if DecodeJSON(w, r, &empty, 1024) != nil {
+		var target idInput
+		if DecodeJSON(w, r, &target, 1024) != nil {
 			bad(w)
 			return
 		}
 		a.mu.Lock()
-		c, m, restored, memory := a.ctrl, a.manager, a.restored, a.memoryOnly
+		c, m, restored, memory, id := a.ctrl, a.manager, a.restored, a.memoryOnly, a.id
 		a.mu.Unlock()
-		if c == nil || m == nil || c.Status().State != "connected" {
+		if (target.ID != "" && target.ID != id) || c == nil || m == nil || c.Status().State != "connected" {
 			bad(w)
 			return
 		}
@@ -474,7 +510,8 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return c.Disconnect(ctx)
 		})
-	case "/api/launch":
+	case "/api/launch", "/api/prepare-terminal":
+		prepare := r.URL.Path == "/api/prepare-terminal"
 		var v launchInput
 		if DecodeJSON(w, r, &v, 1024) != nil || (v.Action != "new" && v.Action != "resume") {
 			bad(w)
@@ -483,7 +520,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		c, id, mode := a.ctrl, a.id, a.mode
 		a.mu.Unlock()
-		if c == nil || c.Status().State != "ready" || !workerruntime.AllowedLaunchMode(mode, v.Mode) {
+		if (prepare && (v.ID != id || !profile.ValidID(id))) || c == nil || c.Status().State != "ready" || !workerruntime.AllowedLaunchMode(mode, v.Mode) {
 			bad(w)
 			return
 		}
@@ -502,6 +539,9 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if e = c.PrepareSession(sid); e != nil {
 					return e
 				}
+			}
+			if prepare {
+				return nil
 			}
 			executable, e := os.Executable()
 			if e != nil {

@@ -1,5 +1,6 @@
 'use strict';
 (() => {
+ let openProtectedBrowser = location.search === '?browser=1';
  const el = id => document.getElementById(id);
  const sections = ['preflight','choose','credentials','trust','install','ready'];
  const phases = {updating:'Обновляем сервер и проверяем соединение…',checking:'Проверяем Docker…',connecting:'Подключаемся к серверу…',reconnecting:'Восстанавливаем соединение…',building:'Собираем защищённое окружение. Первая сборка может занять несколько минут…',installing:'Настраиваем сервер…','starting-worker':'Запускаем защищённое окружение…',recovering:'Восстанавливаем соединение…',attaching:'Проверяем защищённое соединение…',saving:'Сохраняем профиль…',launching:'Открываем терминал…',disconnecting:'Отключаемся…'};
@@ -91,15 +92,19 @@
   try{
    const s=await request('/api/status');if(stopped)return;const busy=s.operation.busy; el('assets-error').hidden=s.assetsReady;
    el('cancel').hidden=!busy;el('progress').hidden=!busy;progress=busy?(phases[s.operation.phase]||'Выполняем действие…'):'';el('progress').textContent=translate(progress);
-   for(const node of document.querySelectorAll('button, input, textarea, select')){if(node.id!=='quit' && node.id!=='cancel' && node!==language)node.disabled=busy}
+   for(const node of document.querySelectorAll('button, input, textarea, select')){if(node.id!=='quit' && node.id!=='cancel' && node!==language && !node.closest('dialog') && node.id!=='support')node.disabled=busy}
    el('confirm-trust').disabled=busy;el('trust-button').disabled=busy||!el('confirm-trust').checked;
    if(!busy && s.operation.phase==='checking' && !s.operation.error)checked=true;
    const error=s.state==='trust-required'?'':s.operation.error;if(error)showError(error);
-   let view='choose';if(!checked)view='preflight';else if(s.state==='trust-required')view='trust';else if(s.state==='ready')view='ready';else if(s.state==='connected')view='install';else if(s.needsCredentials)view='credentials';
+   let view='choose';if(s.state==='ready')checked=true;if(!checked)view='preflight';else if(s.state==='trust-required')view='trust';else if(s.state==='ready')view='ready';else if(s.state==='connected')view='install';else if(s.needsCredentials)view='credentials';
    reveal(view);
    if(view==='trust'){el('fingerprint').textContent=s.fingerprint;el('changed').hidden=!s.changed}
    if(view==='ready'){
     renderRelease(s);
+    if (openProtectedBrowser && !busy) {
+     openProtectedBrowser=false;
+     el('open-browser').click();
+    }
     const mode=el('launch-mode');if(s.mode!=='both'){mode.value=s.mode;el('launch-mode-field').hidden=true}else el('launch-mode-field').hidden=false;
    }
    if(view==='choose'&&!profilesLoaded)await profiles();
@@ -111,6 +116,10 @@
    if(token){const res=await fetch('/bootstrap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});if(!res.ok)throw new Error('Не удалось открыть сеанс. Запустите приложение снова.');session=await res.json()}
    else session=await request('/session');csrf=session.csrf;await refresh();setInterval(refresh,1000);
   }catch(e){showError(e.message);reveal('preflight');el('check').disabled=true}
+ }
+ el('support').addEventListener('click', () => el('support-dialog').showModal());
+ for (const close of document.querySelectorAll('[data-close]')) {
+  close.addEventListener('click', () => close.closest('dialog').close());
  }
  el('check').addEventListener('click',()=>perform('/api/check',{}));
  el('pick').addEventListener('click',async()=>{try{const data=await request('/api/pick-project',{});el('project').value=data.project}catch(e){showError(e.message)}});

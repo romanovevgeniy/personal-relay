@@ -168,3 +168,33 @@ func TestMemoryPolicyBlocksStaleVaultEntryAfterRestart(t *testing.T) {
 		t.Fatal("memory policy autoloaded stale native credential")
 	}
 }
+
+func TestRemoveKeepsProfileWhenVaultUnavailable(t *testing.T) {
+	s := New(t.TempDir(), brokenVault{})
+	p := Settings{ID: "demo", SecretStorage: "vault"}
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(p.ID); err == nil {
+		t.Fatal("ignored vault failure")
+	}
+	if _, err := s.Load(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	p.SecretStorage = "memory"
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSecret(p.ID, "secret", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load(p.ID); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := s.Secret(p.ID, true); err == nil {
+		t.Fatal("still in memory")
+	}
+}

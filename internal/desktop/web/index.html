@@ -4,7 +4,12 @@
 <option value="ru" lang="ru">Русский</option>
 <option value="en" lang="en">English</option>
 </select><b>Бета · без подписи</b></div></header>
-<div class="app"><aside class="sidebar"><div class="sidebar-title">Всё настроим вместе</div><ol class="steps"><li class="step"><span class="step-n">1</span><span>Подготовка</span></li><li class="step"><span class="step-n">2</span><span>Сервер и доступ</span></li><li class="step"><span class="step-n">3</span><span>Установка</span></li><li class="step"><span class="step-n">4</span><span>Работа</span></li></ol><div class="sidebar-bottom"><div class="mini-route"><i></i><span></span><i></i><span></span><i></i></div>Ваш компьютер → ваш сервер → Claude</div></aside><main class="main"><div class="content">
+<div class="app"><aside class="sidebar"><div class="sidebar-title">Всё настроим вместе</div><ol class="steps"><li class="step"><span class="step-n">1</span><span>Подготовка</span></li><li class="step"><span class="step-n">2</span><span>Сервер и доступ</span></li><li class="step"><span class="step-n">3</span><span>Установка</span></li><li class="step"><span class="step-n">4</span><span>Работа</span></li></ol>
+<button id="support" class="support-link" type="button" aria-haspopup="dialog">
+ <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21 3.5 12a5.6 5.6 0 0 1 8.5-7 5.6 5.6 0 0 1 8.5 7Z"/></svg>
+ <span>Поддержать проект</span>
+</button>
+<div class="sidebar-bottom"><div class="mini-route"><i></i><span></span><i></i><span></span><i></i></div>Ваш компьютер → ваш сервер → Claude</div></aside><main class="main"><div class="content">
 <div id="error" class="error" role="alert" hidden></div><div id="progress" class="notice" role="status" aria-live="polite" hidden></div><button id="cancel" class="secondary" type="button" hidden>Остановить операцию</button>
 <section id="preflight"><div id="assets-error" class="error" role="alert" hidden>В этой сборке нет компонентов установки. Соберите дистрибутив через scripts/build-desktop.sh.</div><div class="eyebrow">Первый шаг</div><h1>Подготовим компьютер</h1><p class="lede">Для защищённого рабочего окружения нужен запущенный Docker Desktop. На Mac также подходит OrbStack.</p><p><a href="https://docs.docker.com/get-started/get-docker/" target="_blank" rel="noopener noreferrer">Установить Docker Desktop ↗</a></p><button id="check" class="primary">Проверить Docker</button></section>
 <section id="choose" hidden><div class="eyebrow">Сервер и доступ</div><h1>Подключим ваш сервер</h1><p class="lede">Введите данные сервера и выберите папку проекта. Приложение откроет доступ только к этой папке.</p><div id="saved-area" hidden><div class="field"><label for="saved">Сохранённый профиль</label><select id="saved"></select></div><button id="reconnect" class="secondary">Подключить снова</button><p class="small muted">Или настройте новое подключение ниже.</p></div>
@@ -28,4 +33,17 @@
 </div>
 <div class="field" id="launch-mode-field"><label for="launch-mode">Способ доступа</label><select id="launch-mode"><option value="subscription">Подписка Claude</option><option value="api">API-ключ</option></select></div><div class="actions"><button id="launch-new" class="primary">Новая сессия ↗</button><button id="launch-resume" class="secondary">Продолжить сессию ↗</button><button id="open-browser" class="secondary">Открыть защищённый браузер</button></div><div id="browser-area" hidden><p class="small muted">Здесь открывается браузер внутри защищённого окружения для официального входа Claude Code.</p><iframe id="browser" title="Защищённый браузер"></iframe></div><div class="lifetime"><b>Relay должен оставаться запущенным.</b><br>Вкладку можно закрыть: соединение продолжит работать. При завершении приложения оно отключится; данные Claude сохранятся.</div><div class="action-row"><button id="save-memory" class="secondary">Сохранить доступ только до выхода</button><button id="disconnect" class="secondary">Отключить</button></div></section>
 <div class="footer"><span class="small muted">Приложение не меняет системные сетевые настройки.</span><button id="quit" class="text-btn">Завершить Relay</button></div>
-</div></main></div></body></html>
+</div></main></div>
+<dialog id="support-dialog" aria-labelledby="support-title">
+ <h2 id="support-title">Поддержать Relay</h2>
+ <p>Relay можно пользоваться бесплатно. Звезда на GitHub поможет другим найти проект, а сообщение об ошибке поможет нам его улучшить.</p>
+ <div class="support-options">
+<!-- support:actions -->
+  <a href="https://github.com/romanovevgeniy/personal-relay" target="_blank" rel="noopener noreferrer">Поставить звезду на GitHub</a>
+  <a href="https://github.com/romanovevgeniy/personal-relay/issues/new" target="_blank" rel="noopener noreferrer">Сообщить об ошибке</a>
+<!-- /support:actions -->
+ </div>
+ <p>Перед отправкой отчёта удалите пароли, ключи и другие личные данные.</p>
+ <div class="dialog-actions"><button type="button" class="secondary" data-close>Закрыть</button></div>
+</dialog>
+</body></html>

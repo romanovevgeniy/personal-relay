@@ -213,3 +213,27 @@ func PrivateDirectory(path string) error {
 	}
 	return securePath(path, true)
 }
+
+// Remove is called with the application owner lock held. Never erase the
+// profile if its vault entry could not be removed.
+func (s *Store) Remove(id string) error {
+	s.tx.Lock()
+	defer s.tx.Unlock()
+	p, err := s.Load(id)
+	if err != nil {
+		return err
+	}
+	if p.SecretStorage != "memory" {
+		if err = s.vault.Delete(id); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			return errors.New("could not remove credentials from native storage")
+		}
+	}
+	s.mu.Lock()
+	delete(s.memory, id)
+	s.mu.Unlock()
+	path, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	return os.Remove(path)
+}

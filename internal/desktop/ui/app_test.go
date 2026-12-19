@@ -172,3 +172,14 @@ func TestVaultReadFailureDoesNotChangeReconnectPolicy(t *testing.T) {
 		t.Fatalf("policy changed %+v %v", after, e)
 	}
 }
+
+func TestCLICredentialsCannotSwitchSavedTarget(t *testing.T) {
+	app := NewApp(nil, nil, nil)
+	app.restored = true
+	app.id = "first"
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, httptest.NewRequest("POST", "/api/connect", strings.NewReader(`{"targetID":"second","password":"private"}`)))
+	if w.Code != 400 || app.op.snapshot().Busy || strings.Contains(w.Body.String(), "private") {
+		t.Fatal("wrong target accepted")
+	}
+}
