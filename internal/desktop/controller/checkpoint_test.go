@@ -56,7 +56,9 @@ func TestConfirmedDeploymentCheckpointSurvivesLocalFailureAndRestart(t *testing.
 	}
 	m.Docker = filepath.Join(t.TempDir(), "no-docker")
 	c := New(m, []byte("bundle"))
-	c.sessionID = "d33e23d3-93e0-4421-a4a6-931dfe170681"
+	if err := c.ConfigureSession("d33e23d3-93e0-4421-a4a6-931dfe170681"); err != nil {
+		t.Fatal(err)
+	}
 	c.credentials = remote.Credentials{Host: "server", User: "owner", Port: 22, Fingerprint: "SHA256:pinned", Password: "private-password"}
 	c.deployment = remote.Deployment{ID: "checkpoint", Mode: "api", APIKey: "private-api-key", GatewayToken: "same-gateway", TunnelToken: "same-tunnel", APIPort: 28080, TunnelPort: 28081}
 	f := &checkpointRemote{store: store, t: t}
@@ -76,6 +78,18 @@ func TestConfirmedDeploymentCheckpointSurvivesLocalFailureAndRestart(t *testing.
 	if strings.Contains(string(b), "private-") || strings.Contains(string(b), "same-tunnel") {
 		t.Fatal("plaintext secret persisted")
 	}
+	stored, e := NewStored(m, nil, store, "checkpoint", true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if stored.sessionID != p.SessionID || stored.stage != "remote-ready" || stored.credentials.Password != "private-password" || stored.deployment.TunnelToken != "same-tunnel" || stored.info.APIPort != p.APIPort {
+		t.Fatal("in-memory checkpoint lost its connection or session settings")
+	}
+	other := &workerruntime.Manager{Config: m.Config}
+	other.Config.Project = t.TempDir()
+	if _, err := NewStored(other, nil, store, "checkpoint", true); err == nil {
+		t.Fatal("restored checkpoint for a different project")
+	}
 	restored, e := NewRestored(m, nil, profile.New(root, nil), "checkpoint")
 	if e != nil {
 		t.Fatal(e)
@@ -83,8 +97,13 @@ func TestConfirmedDeploymentCheckpointSurvivesLocalFailureAndRestart(t *testing.
 	restored.credentials.Password = "reentered"
 	restored.client = f
 	restored.state = "connected"
+	var phases []string
+	restored.SetProgress(func(event Event) { phases = append(phases, event.Phase) })
 	if e = restored.Recover(context.Background()); e == nil {
 		t.Fatal("expected local failure")
+	}
+	if got := strings.Join(phases, ","); got != "saving,recovering,starting-worker" {
+		t.Fatalf("recovery progress: %q", got)
 	}
 	if f.provisions != 1 || f.recoveries != 1 || restored.deployment.TunnelToken != "same-tunnel" || restored.deployment.APIKey != "" {
 		t.Fatalf("recovery reprovisioned or leaked api key: %+v", restored.deployment)
