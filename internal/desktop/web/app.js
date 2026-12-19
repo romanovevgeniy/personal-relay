@@ -48,7 +48,15 @@
   const response=await fetch(path,options);if(!response.ok){let message=await response.text();throw new Error(message.trim()||'Действие не выполнено.')};return response.json();
  }
  async function perform(path,body){showError('');try{await request(path,body);await refresh()}catch(e){showError(e.message)}}
- function reveal(section){if(currentView===section)return;for(const id of sections)el(id).hidden=id!==section;currentView=section;const heading=el(section).querySelector('h1');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true})}}
+ function reveal(section){if(currentView===section)return;for(const id of sections)el(id).hidden=id!==section;currentView=section;
+  const activeStep = {preflight:0, choose:1, credentials:1, trust:1, install:2, ready:3}[section];
+  document.querySelectorAll('.step').forEach((step, index) => {
+   step.classList.toggle('active', index === activeStep);
+   step.classList.toggle('done', index < activeStep);
+   if (index === activeStep) step.setAttribute('aria-current', 'step');
+   else step.removeAttribute('aria-current');
+  });
+  const heading=el(section).querySelector('h1');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true})}}
  async function profiles(){try{const list=await request('/api/profiles');const select=el('saved');select.replaceChildren();for(const p of list){const option=document.createElement('option');option.value=p.id;option.textContent=`${p.host} · ${p.project}`;select.append(option)}el('saved-area').hidden=list.length===0;profilesLoaded=true}catch{}}
  function clearSecrets(form){for(const node of form.querySelectorAll('input[type=password],textarea'))node.value=''}
  async function refresh(){
