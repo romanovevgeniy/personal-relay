@@ -23,10 +23,14 @@ import (
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		addr := os.Getenv("LISTEN_ADDR")
-		if os.Getenv("MODE") == "subscription" {
-			addr = os.Getenv("TUNNEL_ADDR")
+	os.Exit(serverCommand(os.Args[1:], os.Getenv, logger, os.Stderr))
+}
+
+func serverCommand(args []string, getenv func(string) string, logger *slog.Logger, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "healthcheck" {
+		addr := getenv("LISTEN_ADDR")
+		if getenv("MODE") == "subscription" {
+			addr = getenv("TUNNEL_ADDR")
 			if addr == "" {
 				addr = ":8081"
 			}
@@ -34,26 +38,27 @@ func main() {
 			addr = ":8080"
 		}
 		if err := healthcheck(addr); err != nil {
-			fmt.Fprintln(os.Stderr, "healthcheck failed")
-			os.Exit(1)
+			fmt.Fprintln(stderr, "healthcheck failed")
+			return 1
 		}
-		return
+		return 0
 	}
-	if len(os.Args) > 1 {
-		fmt.Fprintln(os.Stderr, "usage: relay [healthcheck]")
-		os.Exit(2)
+	if len(args) > 0 {
+		fmt.Fprintln(stderr, "usage: relay [healthcheck]")
+		return 2
 	}
-	c, err := config.Load(os.Getenv)
+	c, err := config.Load(getenv)
 	if err != nil {
 		logger.Error("configuration invalid", "reason", err.Error())
-		os.Exit(1)
+		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, c, logger); err != nil {
 		logger.Error("service stopped unexpectedly")
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run(ctx context.Context, c config.Config, logger *slog.Logger) error {
