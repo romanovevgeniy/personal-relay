@@ -10,16 +10,26 @@ import (
 	"personal-relay/internal/desktop/bridge"
 )
 
-type stdio struct{}
+type stdio struct {
+	io.ReadCloser
+	io.WriteCloser
+}
 
-func (stdio) Read(p []byte) (int, error)  { return os.Stdin.Read(p) }
-func (stdio) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
-func (stdio) Close() error                { os.Stdin.Close(); return os.Stdout.Close() }
-func main() {
+func (s stdio) Close() error {
+	s.ReadCloser.Close()
+	return s.WriteCloser.Close()
+}
+
+func run(conn io.ReadWriteCloser, stderr io.Writer, serve func(context.Context, io.ReadWriteCloser) error) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if bridge.Worker(ctx, stdio{}) != nil {
-		io.WriteString(os.Stderr, "worker stopped\n")
-		os.Exit(1)
+	if serve(ctx, conn) != nil {
+		io.WriteString(stderr, "worker stopped\n")
+		return 1
 	}
+	return 0
+}
+
+func main() {
+	os.Exit(run(stdio{os.Stdin, os.Stdout}, os.Stderr, bridge.Worker))
 }

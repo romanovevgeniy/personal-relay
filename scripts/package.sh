@@ -9,6 +9,8 @@ for file in README.md README.ru.md; do
   sed -e 's|(docs/|(https://github.com/romanovevgeniy/personal-relay/blob/main/docs/|g' \
       -e 's|src="docs/|src="https://raw.githubusercontent.com/romanovevgeniy/personal-relay/main/docs/|g' \
       "$ROOT/$file" > "$readmes/$file"
+  # Keep the archive stable when CLI repackages the same sources after Desktop.
+  touch -r "$ROOT/$file" "$readmes/$file"
 done
 # Enumerate server-only inputs: embedding desktop assets here would recursively
 # embed this archive into itself during subsequent desktop builds.

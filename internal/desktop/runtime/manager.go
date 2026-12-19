@@ -121,7 +121,7 @@ func validateInspect(b []byte, c Config) error {
 		if m.Type == "volume" && m.Name == name(c)+"-home" && m.Destination == "/home/relay" && m.RW {
 			foundHome = true
 		}
-		if m.Type == "bind" && m.Source == c.Project && m.Destination == "/workspace" && m.RW {
+		if m.Type == "bind" && m.Destination == "/workspace" && m.RW && matchesProject(m.Source, c.Project) {
 			foundProject = true
 		}
 	}

@@ -50,7 +50,7 @@ Open a newer Desktop build and reconnect to your saved profile. The wizard compa
 ### Command-line client
 
 Use the same profiles and Docker worker as Desktop from a terminal. Build from the
-full repository with Go 1.27+, Bash and tar on the machine that holds your project.
+full repository with Go 1.27.5+, Bash and tar on the machine that holds your project.
 
 ```bash
 bash scripts/build-desktop.sh --cli
@@ -102,7 +102,7 @@ from its root instead of running `install.sh`.
 
 | Command | Requires | Output |
 | --- | --- | --- |
-| `bash scripts/build-server.sh` | Bash and Go 1.27+ | Native executable `dist/relay` |
+| `bash scripts/build-server.sh` | Bash and Go 1.27.5+ | Native executable `dist/relay` |
 | `bash scripts/build-server.sh --docker` | Bash and Docker Engine | Local image `personal-relay:source` |
 
 Neither command starts a service or modifies your deployment configuration.
@@ -151,7 +151,7 @@ Relay is free to use. A GitHub star helps others find it. If something breaks, s
 
 ## Development
 
-Use Go 1.27+, Bash, tar and zip. Python 3 verifies the archives. Integration tests also require Docker.
+Use Go 1.27.5+, Bash, tar and either zip or Python 3. Python 3 verifies the archives. Integration tests also require Docker.
 From the repository root, run
 
 ```bash

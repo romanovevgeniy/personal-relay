@@ -53,7 +53,7 @@
 ### Через терминал
 
 CLI использует профили, подключение и историю Desktop. Соберите его на компьютере
-с проектом из полного репозитория. Нужны Go 1.27+, Bash и tar.
+с проектом из полного репозитория. Нужны Go 1.27.5+, Bash и tar.
 
 ```bash
 bash scripts/build-desktop.sh --cli
@@ -98,7 +98,7 @@ bash install.sh
 
 | Команда | Что нужно | Результат |
 | --- | --- | --- |
-| `bash scripts/build-server.sh` | Bash и Go 1.27+ | Исполняемый файл `dist/relay` |
+| `bash scripts/build-server.sh` | Bash и Go 1.27.5+ | Исполняемый файл `dist/relay` |
 | `bash scripts/build-server.sh --docker` | Bash и Docker Engine | Локальный образ `personal-relay:source` |
 
 Обе команды оставляют конфигурацию и запущенные контейнеры без изменений.
@@ -154,8 +154,8 @@ bash scripts/build-desktop.sh
 python3 scripts/check-desktop-artifacts.py
 ```
 
-Нужен Go 1.27+. Для сборки архивов также используются Bash, tar и zip;
-интеграционные проверки требуют Docker и Python 3.
+Нужен Go 1.27.5+. Для сборки архивов также используются Bash, tar и один из инструментов (zip или Python 3).
+Интеграционные проверки требуют Docker и Python 3.
 Для просмотра интерфейса достаточно `go run ./cmd/relay-desktop`. Для установки
 на сервер нужны встроенные компоненты из сборки `scripts/build-desktop.sh`.
 

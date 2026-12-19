@@ -44,6 +44,18 @@ func TestIsolationIntegration(t *testing.T) {
 	if e = m.Create(ctx); e != nil {
 		t.Fatal(e)
 	}
+	otherConfig := m.Config
+	otherConfig.Project = t.TempDir()
+	other, err := New(otherConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Inspect(ctx); err == nil || err.Error() != "unsafe worker mounts" {
+		t.Fatalf("expected rejection for a different project, got %v", err)
+	}
+	if err := m.Inspect(ctx); err != nil {
+		t.Fatalf("original project no longer accessible: %v", err)
+	}
 	run := func(args ...string) (string, error) {
 		var out bytes.Buffer
 		e := m.Exec(ctx, nil, &out, &out, args...)
@@ -190,5 +202,27 @@ except socket.gaierror: pass
 		t.Fatal("host networking affected:", e)
 	} else {
 		resp.Body.Close()
+	}
+
+	// Reuse the test volume with a stopped container so the extra mount
+	// must be rejected before Create can start the worker.
+	if err := exec.CommandContext(ctx, "docker", "rm", "-f", name(m.Config)).Run(); err != nil {
+		t.Fatal(err)
+	}
+	args, err := runArgs(m.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace "run -d" with "create" and add a third test directory.
+	args = append([]string{"create", "--mount", "type=bind,src=" + t.TempDir() + ",dst=/extra"}, args[2:]...)
+	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
+		t.Fatalf("create extra mount fixture: %v %s", err, out)
+	}
+	if err := m.Create(ctx); err == nil || err.Error() != "unsafe worker configuration" {
+		t.Fatalf("expected refusal of extra mount, got %v", err)
+	}
+	state, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.State.Status}}", name(m.Config)).Output()
+	if err != nil || strings.TrimSpace(string(state)) != "created" {
+		t.Fatalf("unexpected worker state: %q %v", state, err)
 	}
 }

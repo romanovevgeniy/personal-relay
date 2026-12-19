@@ -41,8 +41,13 @@ PLIST
   win="$STAGING/windows-$arch"
   mkdir -p "$win"
   GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -H=windowsgui' -o "$win/relay-desktop.exe" ./cmd/relay-desktop
-  rm -f "$ROOT/dist/relay-desktop-windows-$arch-beta-unsigned.zip"
-  (cd "$win" && zip -q "$ROOT/dist/relay-desktop-windows-$arch-beta-unsigned.zip" relay-desktop.exe)
+  archive="$ROOT/dist/relay-desktop-windows-$arch-beta-unsigned.zip"
+  if command -v zip >/dev/null; then
+    rm -f "$archive"
+    (cd "$win" && zip -q "$archive" relay-desktop.exe)
+  else
+    (cd "$win" && python3 -m zipfile -c "$archive" relay-desktop.exe)
+  fi
   linux="$STAGING/linux-$arch"
   mkdir -p "$linux"
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$linux/relay-desktop" ./cmd/relay-desktop

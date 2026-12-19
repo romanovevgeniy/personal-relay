@@ -24,9 +24,13 @@ func TestRunArgsIsolated(t *testing.T) {
 		}
 	}
 }
-func TestInspectRejectsUnsafe(t *testing.T) {
+func workerFixture() (Config, inspect) {
 	c := Config{ID: "abc", Project: "/tmp/project", Image: "worker:test", UID: 1000, GID: 1000}
 	v := inspect{Config: inspectConfig{Image: c.Image, User: "1000:1000", WorkingDir: "/workspace", Entrypoint: []string{"/usr/local/bin/start.sh"}, Env: []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/home/relay", "DISPLAY=:99", "HTTPS_PROXY=http://127.0.0.1:3128", "HTTP_PROXY=http://127.0.0.1:3128", "NO_PROXY=127.0.0.1,localhost"}, Labels: map[string]string{"personal-relay.profile": "abc"}}, HostConfig: hostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges"}, Tmpfs: map[string]string{"/tmp": "rw,nosuid,nodev,size=256m"}}, Mounts: []mount{{Type: "volume", Name: "relay-desktop-abc-home", Destination: "/home/relay", RW: true}, {Type: "bind", Source: c.Project, Destination: "/workspace", RW: true}}}
+	return c, v
+}
+func TestInspectRejectsUnsafe(t *testing.T) {
+	c, v := workerFixture()
 	b, _ := json.Marshal([]inspect{v})
 	if e := validateInspect(b, c); e != nil {
 		t.Fatal(e)
