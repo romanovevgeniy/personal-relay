@@ -22,6 +22,7 @@ import (
 const workerImage = "personal-relay-worker:desktop-v1"
 
 type App struct {
+	checkDocker                            func(context.Context) (string, error)
 	mu                                     sync.Mutex
 	store                                  *profile.Store
 	ProfilesRoot                           string
@@ -199,9 +200,13 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	checkDocker := a.checkDocker
+	if checkDocker == nil {
+		checkDocker = CheckDocker
+	}
 	switch r.URL.Path {
 	case "/api/check":
-		a.begin(w, "checking", func(ctx context.Context) error { _, e := CheckDocker(ctx); return e })
+		a.begin(w, "checking", func(ctx context.Context) error { _, e := checkDocker(ctx); return e })
 	case "/api/pick-project":
 		p, e := ChooseProject()
 		if e != nil {
@@ -244,7 +249,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if !a.current(c) {
 					return errors.New("profile changed")
 				}
-				if _, e := CheckDocker(ctx); e != nil {
+				if _, e := checkDocker(ctx); e != nil {
 					return e
 				}
 				p, e := a.store.Load(id)
@@ -272,7 +277,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !a.current(c) || (c != nil && c.Status().State != "disconnected") {
 				return errors.New("profile changed")
 			}
-			if _, e := CheckDocker(ctx); e != nil {
+			if _, e := checkDocker(ctx); e != nil {
 				return e
 			}
 			if len(a.bundle) == 0 {
@@ -331,7 +336,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !a.current(c) {
 				return errors.New("profile changed")
 			}
-			if _, e := CheckDocker(ctx); e != nil {
+			if _, e := checkDocker(ctx); e != nil {
 				return e
 			}
 			if err := c.Trust(ctx, v.Fingerprint); err != nil {
@@ -412,7 +417,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return errors.New("profile changed")
 			}
 			if restored {
-				if _, e := CheckDocker(ctx); e != nil {
+				if _, e := checkDocker(ctx); e != nil {
 					return e
 				}
 				return recoverConnected(ctx, c, a.store, memory, a.op.progress)
@@ -470,7 +475,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.begin(w, "reconnecting", func(ctx context.Context) error {
-			if _, e := CheckDocker(ctx); e != nil {
+			if _, e := checkDocker(ctx); e != nil {
 				return e
 			}
 			p, e := a.store.Load(v.ID)
@@ -528,7 +533,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !a.current(c) || c.Status().State != "ready" {
 				return errors.New("profile changed")
 			}
-			if _, e := CheckDocker(ctx); e != nil {
+			if _, e := checkDocker(ctx); e != nil {
 				return e
 			}
 			if v.Action == "new" {
