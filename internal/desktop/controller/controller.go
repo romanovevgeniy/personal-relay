@@ -17,9 +17,11 @@ import (
 )
 
 type Status struct {
-	State       string `json:"state"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Changed     bool   `json:"changed,omitempty"`
+	ServerVersion string
+	CanUpdate     bool
+	State         string `json:"state"`
+	Fingerprint   string `json:"fingerprint,omitempty"`
+	Changed       bool   `json:"changed,omitempty"`
 }
 type Event struct {
 	Phase string `json:"phase"`
@@ -59,6 +61,10 @@ func (c *Controller) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := Status{State: c.state}
+	if c.state == "ready" {
+		s.ServerVersion = c.info.Version
+		s.CanUpdate = c.stage == "remote-ready" && len(c.bundle) > 0 && remote.CanUpdate(c.info.Version)
+	}
 	if c.pending != nil {
 		s.Fingerprint = c.pending.Fingerprint
 		s.Changed = c.pending.Changed
@@ -430,7 +436,7 @@ func (c *Controller) ConfigureCheckpoint(store *profile.Store, memoryOnly bool) 
 	defer c.op.Unlock()
 	c.mu.Lock()
 	c.stage = "pending"
-	c.info = remote.Info{APIPort: c.deployment.APIPort, TunnelPort: c.deployment.TunnelPort, Version: "1"}
+	c.info = remote.Info{APIPort: c.deployment.APIPort, TunnelPort: c.deployment.TunnelPort}
 	c.mu.Unlock()
 	return c.saveProfile(store, memoryOnly)
 }
@@ -486,7 +492,7 @@ func NewRestored(m *workerruntime.Manager, bundle []byte, store *profile.Store, 
 	c.sessionID = p.SessionID
 	c.credentials = remote.Credentials{Host: p.Host, User: p.User, Port: p.Port, Fingerprint: p.Fingerprint}
 	c.deployment = remote.Deployment{ID: id, Mode: p.Mode, APIPort: p.APIPort, TunnelPort: p.TunnelPort}
-	c.info = remote.Info{APIPort: p.APIPort, TunnelPort: p.TunnelPort, Version: "1"}
+	c.info = remote.Info{APIPort: p.APIPort, TunnelPort: p.TunnelPort}
 	return c, nil
 }
 
@@ -519,9 +525,11 @@ func (c *Controller) recover(ctx context.Context) error {
 	}
 	d.TunnelToken = tunnel
 	d.GatewayToken = gateway
+	info.Version = installedRelease(ctx, client, d.ID)
 
 	c.mu.Lock()
 	c.deployment = d
+	c.info = info
 	c.stage = "remote-ready"
 	store, memory := c.store, c.memoryOnly
 	c.mu.Unlock()

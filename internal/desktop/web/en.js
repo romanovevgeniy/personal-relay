@@ -1,5 +1,17 @@
 'use strict';
 const relayEnglish = Object.freeze({
+  "Версия сервера": "Server version",
+  "Доступно обновление": "Update available",
+  "Настройки сохранятся. Завершите активные запросы перед обновлением.": "Your settings will be preserved. Finish active requests before updating.",
+  "Обновить сервер": "Update server",
+  "Позже": "Later",
+  "Показать обновление": "Show update",
+  "Сервер обновлён. Соединение проверено.": "Server updated. Connection verified.",
+  "Обновляем сервер и проверяем соединение…": "Updating the server and checking the connection…",
+  "Без метки версии": "Unversioned installation",
+  "Версия недоступна": "Version unavailable",
+  "Обновить сервер? Активные запросы могут прерваться.": "Update the server? Active requests may be interrupted.",
+  "Не удалось подтвердить обновление. Подключитесь снова и проверьте версию сервера.": "Could not confirm the update. Reconnect and check the server version.",
   "Relay — мастер подключения": "Relay — Connection wizard",
   "Бета · без подписи": "Unsigned beta",
   "Всё настроим вместе": "Let’s set up Relay",

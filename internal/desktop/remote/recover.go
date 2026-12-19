@@ -52,33 +52,41 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 
 // RecoverTokens obtains only relay tokens from an existing root-owned deployment.
 func (c *Client) RecoverTokens(ctx context.Context, id string) (mode, tunnel, gateway string, err error) {
+	raw, e := c.readDeployment(ctx, id, recoverScript)
+	if e != nil {
+		return "", "", "", e
+	}
+	return parseRecovery(raw)
+}
+
+func (c *Client) readDeployment(ctx context.Context, id, script string) (string, error) {
 	d := Deployment{ID: id, Mode: "subscription"}
 	if !validDeployment(d) || strings.ContainsAny(c.sudoPassword, "\r\n\x00") {
-		return "", "", "", errors.New("invalid recovery request")
+		return "", errors.New("invalid recovery request")
 	}
 	probe, e := c.newSession(ctx)
 	if e != nil {
-		return "", "", "", errors.New("SSH unavailable")
+		return "", errors.New("SSH unavailable")
 	}
 	stop := context.AfterFunc(ctx, func() { probe.Close() })
 	e = probe.Run("test \"$(id -u)\" = 0 || sudo -n true")
 	stop()
 	probe.Close()
 	if ctx.Err() != nil {
-		return "", "", "", ctx.Err()
+		return "", ctx.Err()
 	}
-	cmd := "if [ \"$(id -u)\" -eq 0 ]; then exec sh -c " + shellQuote(recoverScript) + "; else exec sudo -n sh -c " + shellQuote(recoverScript) + "; fi"
+	cmd := "if [ \"$(id -u)\" -eq 0 ]; then exec sh -c " + shellQuote(script) + "; else exec sudo -n sh -c " + shellQuote(script) + "; fi"
 	prefix := ""
 	if e != nil {
 		if c.sudoPassword == "" {
-			return "", "", "", errors.New("sudo password required")
+			return "", errors.New("sudo password required")
 		}
-		cmd = "exec sudo -S -p '' sh -c " + shellQuote(recoverScript)
+		cmd = "exec sudo -S -p '' sh -c " + shellQuote(script)
 		prefix = c.sudoPassword + "\n"
 	}
 	session, e := c.newSession(ctx)
 	if e != nil {
-		return "", "", "", errors.New("SSH unavailable")
+		return "", errors.New("SSH unavailable")
 	}
 	defer session.Close()
 	session.Stdin = strings.NewReader(prefix + id + "\n")
@@ -89,10 +97,10 @@ func (c *Client) RecoverTokens(ctx context.Context, id string) (mode, tunnel, ga
 	e = session.Run(cmd)
 	stop()
 	if ctx.Err() != nil {
-		return "", "", "", ctx.Err()
+		return "", ctx.Err()
 	}
 	if e != nil {
-		return "", "", "", errors.New("deployment recovery failed")
+		return "", errors.New("deployment recovery failed")
 	}
-	return parseRecovery(output.String())
+	return output.String(), nil
 }

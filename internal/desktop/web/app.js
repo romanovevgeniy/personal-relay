@@ -2,7 +2,7 @@
 (() => {
  const el = id => document.getElementById(id);
  const sections = ['preflight','choose','credentials','trust','install','ready'];
- const phases = {checking:'Проверяем Docker…',connecting:'Подключаемся к серверу…',reconnecting:'Восстанавливаем соединение…',building:'Собираем защищённое окружение. Первая сборка может занять несколько минут…',installing:'Настраиваем сервер…','starting-worker':'Запускаем защищённое окружение…',recovering:'Восстанавливаем соединение…',attaching:'Проверяем защищённое соединение…',saving:'Сохраняем профиль…',launching:'Открываем терминал…',disconnecting:'Отключаемся…'};
+ const phases = {updating:'Обновляем сервер и проверяем соединение…',checking:'Проверяем Docker…',connecting:'Подключаемся к серверу…',reconnecting:'Восстанавливаем соединение…',building:'Собираем защищённое окружение. Первая сборка может занять несколько минут…',installing:'Настраиваем сервер…','starting-worker':'Запускаем защищённое окружение…',recovering:'Восстанавливаем соединение…',attaching:'Проверяем защищённое соединение…',saving:'Сохраняем профиль…',launching:'Открываем терминал…',disconnecting:'Отключаемся…'};
  let csrf='', checked=false, lastState='', profilesLoaded=false, stopped=false, currentView='';
  const language = el('language');
  const translate = text => language.value === 'en' && Object.hasOwn(relayEnglish, text) ? relayEnglish[text] : text;
@@ -19,12 +19,39 @@
   el('error').textContent = translate(text);
   el('error').hidden = !text;
  }
+ let releaseStatus, deferredID;
+ function renderRelease(s) {
+  releaseStatus = s;
+  const version = s.serverVersion;
+  el('server-version').textContent = version === 'legacy' ? translate('Без метки версии') :
+   version ? 'v' + version : translate('Версия недоступна');
+  el('bundle-version').textContent = s.bundleVersion ? 'v' + s.bundleVersion : '';
+  el('update-offer').hidden = !s.canUpdate || deferredID === s.id || s.operation.busy;
+  el('show-update').hidden = !s.canUpdate || deferredID !== s.id || s.operation.busy;
+  el('update-complete').hidden = s.operation.phase !== 'updating' || s.operation.busy ||
+   !!s.operation.error || !version || version !== s.bundleVersion;
+ }
+ el('update-later').addEventListener('click', () => {
+  deferredID = releaseStatus.id;
+  renderRelease(releaseStatus);
+ });
+ el('show-update').addEventListener('click', () => {
+  deferredID = null;
+  renderRelease(releaseStatus);
+ });
+ el('update-server').addEventListener('click', () => {
+  const s = releaseStatus;
+  if (s?.canUpdate && !s.operation.busy && window.confirm(translate('Обновить сервер? Активные запросы могут прерваться.'))) {
+   perform('/api/update', {id:s.id, version:s.serverVersion});
+  }
+ });
  function renderLanguage() {
   document.documentElement.lang = language.value;
   language.setAttribute('aria-label', translate('Язык'));
   if (finished) {
    document.querySelector('main').textContent = translate('Relay завершён. Вкладку можно закрыть.');
   } else {
+   if (releaseStatus) renderRelease(releaseStatus);
    el('browser').title = translate('Защищённый браузер');
    el('progress').textContent = translate(progress);
    showError(lastError);
@@ -72,6 +99,7 @@
    reveal(view);
    if(view==='trust'){el('fingerprint').textContent=s.fingerprint;el('changed').hidden=!s.changed}
    if(view==='ready'){
+    renderRelease(s);
     const mode=el('launch-mode');if(s.mode!=='both'){mode.value=s.mode;el('launch-mode-field').hidden=true}else el('launch-mode-field').hidden=false;
    }
    if(view==='choose'&&!profilesLoaded)await profiles();

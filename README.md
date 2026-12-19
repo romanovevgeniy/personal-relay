@@ -43,6 +43,10 @@ Closing the tab keeps Relay running. Launch the executable again to reopen the w
 Choose **Продолжить сессию** (Resume session) to return to a saved conversation.
 Use **Завершить Relay** (Quit Relay) to stop the service.
 
+### Updating a Desktop-managed server
+
+Open a newer Desktop build and reconnect to your saved profile. The wizard compares the running server with the bundled version. For older or unversioned installations, finish active requests, choose **Update server** and confirm. **Later** postpones the update. Switching containers can interrupt requests. Relay reuses the server configuration and attempts rollback if verification fails. Reconnect to check the installed version if the result is unclear.
+
 ### Server only
 
 For the Anthropic SDK or another client that supports a custom base URL, install

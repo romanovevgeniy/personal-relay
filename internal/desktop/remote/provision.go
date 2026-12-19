@@ -24,6 +24,10 @@ read -r id
 read -r apiport
 read -r tunnelport
 read -r mode
+expected=
+case "$mode" in
+ update:*) expected=${mode##*:}; mode=${mode#update:}; mode=${mode%%:*} ;;
+esac
 read -r env64
 read -r archive64
 . /etc/os-release
@@ -41,7 +45,9 @@ flock -x 9
 [ ! -L "$base/.bootstrap.lock" ] || exit 21
 exec 8>"$base/.bootstrap.lock"
 flock -x 8
-if ! command -v docker >/dev/null 2>&1; then
+if [ -n "$expected" ]; then
+ command -v docker >/dev/null || exit 21
+elif ! command -v docker >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq ca-certificates curl
   install -m 0755 -d /etc/apt/keyrings
@@ -59,6 +65,7 @@ dir="$base/$id"
 if [ -e "$dir" ]; then
  [ -d "$dir" ] && [ "$(stat -c %u "$dir")" = 0 ] && [ -f "$dir/owner" ] && [ ! -L "$dir/owner" ] && [ "$(cat "$dir/owner")" = "personal-relay-desktop:$id" ] || exit 21
 else
+ [ -z "$expected" ] || exit 21
  mkdir -m 700 "$dir"
  printf '%s\n' "personal-relay-desktop:$id" > "$dir/owner"
 fi
@@ -72,8 +79,15 @@ cleanup() {
  rm -rf "$stage"
 }
 trap cleanup EXIT
+trap 'exit 27' HUP INT TERM PIPE
 printf '%s' "$env64" | base64 -d > "$stage/env"
-if [ -e "$dir/env" ]; then
+if [ -n "$expected" ]; then
+ [ "$(stat -c %a "$dir")" = 700 ] && [ ! -L "$dir/env" ] && [ -f "$dir/env" ] && [ "$(stat -c %u:%a "$dir/env")" = 0:600 ] || exit 22
+ # Compare non-key settings under the deployment lock. Never export the API key.
+ awk '!/^ANTHROPIC_API_KEY=/' "$dir/env" > "$stage/current"
+ cmp -s "$stage/env" "$stage/current" || exit 22
+ if [ "$mode" = both ]; then grep -q '^ANTHROPIC_API_KEY=.' "$dir/env" || exit 22; fi
+elif [ -e "$dir/env" ]; then
  [ -f "$dir/env" ] && [ ! -L "$dir/env" ] && cmp -s "$stage/env" "$dir/env" || exit 22
 else
  cp "$stage/env" "$dir/env"
@@ -85,6 +99,16 @@ name="relay-desktop-$id"
 old=$(docker ps -aq --filter "name=^/$name$")
 if [ -n "$old" ]; then
  [ "$(docker inspect -f '{{ index .Config.Labels "personal-relay.owner" }}' "$old")" = "$id" ] || exit 23
+fi
+` + inspectRelease + `
+if [ -n "$expected" ]; then
+ [ -n "$old" ] || exit 23
+ current=$(release "$old") || exit 23
+ [ "$current" = "$expected" ] || exit 23
+ [ "$(docker port "$old" 8081/tcp)" = "127.0.0.1:$tunnelport" ] || exit 24
+ if [ "$mode" = both ]; then
+  [ "$(docker port "$old" 8080/tcp)" = "127.0.0.1:$apiport" ] || exit 24
+ fi
 fi
 otherports=$(docker ps --format '{{.Names}} {{.Ports}}' | awk -v own="$name" '$1 != own {print}')
 for port in "$tunnelport" $( [ "$mode" = subscription ] || printf '%s' "$apiport" ); do
@@ -100,11 +124,11 @@ if [ -n "$old" ]; then
  if ! docker rename "$old" "$previous"; then docker start "$old" >/dev/null 2>&1 || true; exit 26; fi
  rollback="$previous"
 fi
-if [ "$mode" = subscription ]; then
- created=$(docker run -d --name "$name" --label "personal-relay.owner=$id" --restart unless-stopped --env-file "$dir/env" -p "127.0.0.1:$tunnelport:8081" "$name")
-else
- created=$(docker run -d --name "$name" --label "personal-relay.owner=$id" --restart unless-stopped --env-file "$dir/env" -p "127.0.0.1:$apiport:8080" -p "127.0.0.1:$tunnelport:8081" "$name")
-fi
+set -- -p "127.0.0.1:$tunnelport:8081"
+if [ "$mode" = both ]; then set -- "$@" -p "127.0.0.1:$apiport:8080"; fi
+# Record the candidate ID before starting it so a failed start can be undone.
+created=$(docker create --name "$name" --label "personal-relay.owner=$id" --label "personal-relay.version=` + ServerVersion + `" --restart unless-stopped --env-file "$dir/env" "$@" "$name")
+docker start "$created" >/dev/null
 healthy=
 for i in $(seq 1 60); do
  if docker exec "$name" relay healthcheck >/dev/null 2>&1 && docker exec "$name" wget -q -O /dev/null http://127.0.0.1:8081/healthz; then healthy=1; break; fi
@@ -112,10 +136,11 @@ for i in $(seq 1 60); do
 done
 [ -n "$healthy" ] || exit 25
 printf 'RELAY_READY\n' >&3
-read -r decision || exit 27
+decision=$(timeout 90 sh -c 'read -r answer && printf "%s" "$answer"') || exit 27
 [ "$decision" = commit ] || exit 27
-if [ -n "$rollback" ]; then docker rm -f "$rollback" >/dev/null; rollback=; fi
+# After commit, cleanup failures must never remove the verified replacement.
 created=
+if [ -n "$rollback" ]; then docker rm -f "$rollback" >/dev/null || true; fi
 `
 
 func validateBundle(b []byte) error {
@@ -171,6 +196,18 @@ func validToken(s string) bool {
 }
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 func (c *Client) Provision(ctx context.Context, d Deployment, bundle []byte, progress func(string)) (Info, error) {
+	return c.deploy(ctx, d, bundle, progress, "")
+}
+
+func (c *Client) Update(ctx context.Context, d Deployment, bundle []byte, expected string) (Info, error) {
+	if !CanUpdate(expected) || d.TunnelPort == 0 || (d.Mode != "subscription" && d.APIPort == 0) {
+		return Info{}, errors.New("invalid server update")
+	}
+	d.APIKey = ""
+	return c.deploy(ctx, d, bundle, nil, expected)
+}
+
+func (c *Client) deploy(ctx context.Context, d Deployment, bundle []byte, progress func(string), expected string) (Info, error) {
 	if !validDeployment(d) {
 		return Info{}, errors.New("invalid deployment")
 	}
@@ -183,7 +220,7 @@ func (c *Client) Provision(ctx context.Context, d Deployment, bundle []byte, pro
 	if d.APIPort == d.TunnelPort {
 		return Info{}, errors.New("invalid deployment ports")
 	}
-	if !validToken(d.TunnelToken) || (d.Mode != "subscription" && (!validToken(d.GatewayToken) || len(d.APIKey) == 0 || strings.ContainsAny(d.APIKey, "\r\n\x00") || strings.TrimSpace(d.APIKey) != d.APIKey)) {
+	if !validToken(d.TunnelToken) || (d.Mode != "subscription" && (!validToken(d.GatewayToken) || (expected == "" && len(d.APIKey) == 0) || strings.ContainsAny(d.APIKey, "\r\n\x00") || strings.TrimSpace(d.APIKey) != d.APIKey)) {
 		return Info{}, errors.New("invalid deployment credentials")
 	}
 	if err := validateBundle(bundle); err != nil {
@@ -225,9 +262,16 @@ func (c *Client) Provision(ctx context.Context, d Deployment, bundle []byte, pro
 	}
 	env := fmt.Sprintf("MODE=%s\nRELAY_DEPLOYMENT=container\nTUNNEL_POLICY=public-https\nTUNNEL_TOKEN=%s\n", mode, d.TunnelToken)
 	if mode == "both" {
-		env += fmt.Sprintf("ANTHROPIC_API_KEY=%s\nGATEWAY_TOKEN=%s\n", d.APIKey, d.GatewayToken)
+		if expected == "" {
+			env += fmt.Sprintf("ANTHROPIC_API_KEY=%s\n", d.APIKey)
+		}
+		env += fmt.Sprintf("GATEWAY_TOKEN=%s\n", d.GatewayToken)
 	}
-	input := fmt.Sprintf("%s%s\n%d\n%d\n%s\n%s\n%s\n", prefix, d.ID, d.APIPort, d.TunnelPort, mode, base64.StdEncoding.EncodeToString([]byte(env)), base64.StdEncoding.EncodeToString(bundle))
+	action := mode
+	if expected != "" {
+		action = "update:" + mode + ":" + expected
+	}
+	input := fmt.Sprintf("%s%s\n%d\n%d\n%s\n%s\n%s\n", prefix, d.ID, d.APIPort, d.TunnelPort, action, base64.StdEncoding.EncodeToString([]byte(env)), base64.StdEncoding.EncodeToString(bundle))
 	session, err := c.newSession(ctx)
 	if err != nil {
 		return Info{}, errors.New("SSH session unavailable")
@@ -266,7 +310,7 @@ func (c *Client) Provision(ctx context.Context, d Deployment, bundle []byte, pro
 		_ = session.Wait()
 		return Info{}, errors.New("server provisioning failed")
 	}
-	info := Info{TunnelPort: d.TunnelPort, Version: "1"}
+	info := Info{TunnelPort: d.TunnelPort, Version: ServerVersion}
 	if mode == "both" {
 		info.APIPort = d.APIPort
 	}

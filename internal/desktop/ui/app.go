@@ -69,6 +69,9 @@ type launchInput struct {
 	Mode   string `json:"mode"`
 }
 type publicStatus struct {
+	ServerVersion    string         `json:"serverVersion,omitempty"`
+	BundleVersion    string         `json:"bundleVersion,omitempty"`
+	CanUpdate        bool           `json:"canUpdate"`
 	State            string         `json:"state"`
 	Fingerprint      string         `json:"fingerprint,omitempty"`
 	Changed          bool           `json:"changed,omitempty"`
@@ -86,6 +89,11 @@ func (a *App) status() publicStatus {
 	if a.ctrl != nil {
 		c := a.ctrl.Status()
 		s.State = c.State
+		s.ServerVersion = c.ServerVersion
+		if s.AssetsReady {
+			s.BundleVersion = remote.ServerVersion
+		}
+		s.CanUpdate = c.CanUpdate
 		s.Fingerprint = c.Fingerprint
 		s.Changed = c.Changed
 	}
@@ -322,6 +330,33 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return recoverConnected(ctx, c, a.store, memory, a.op.progress)
 			}
 			return nil
+		})
+	case "/api/update":
+		var v struct {
+			ID      string `json:"id"`
+			Version string `json:"version"`
+		}
+		if DecodeJSON(w, r, &v, 1024) != nil || !profile.ValidID(v.ID) || !remote.CanUpdate(v.Version) {
+			bad(w)
+			return
+		}
+		a.mu.Lock()
+		c, id := a.ctrl, a.id
+		a.mu.Unlock()
+		if c == nil || v.ID != id {
+			bad(w)
+			return
+		}
+		status := c.Status()
+		if !status.CanUpdate || status.ServerVersion != v.Version {
+			bad(w)
+			return
+		}
+		a.begin(w, "updating", func(ctx context.Context) error {
+			if !a.current(c) {
+				return errors.New("profile changed")
+			}
+			return c.UpdateServer(ctx, id, v.Version)
 		})
 	case "/api/install":
 		var empty struct{}

@@ -323,8 +323,9 @@ func TestCanceledOpenClosesSSHTransport(t *testing.T) {
 }
 
 func TestProvisionCommitsOnlyAfterExternalVerification(t *testing.T) {
-	for _, healthy := range []bool{true, false} {
-		t.Run(fmt.Sprint(healthy), func(t *testing.T) {
+	for _, tc := range []struct{ update, healthy bool }{{false, true}, {false, false}, {true, true}, {true, false}} {
+		healthy := tc.healthy
+		t.Run(fmt.Sprintf("update=%t/healthy=%t", tc.update, healthy), func(t *testing.T) {
 			_, priv, _ := ed25519.GenerateKey(rand.Reader)
 			signer, _ := ssh.NewSignerFromKey(priv)
 			cfg := &ssh.ServerConfig{NoClientAuth: true}
@@ -385,7 +386,17 @@ func TestProvisionCommitsOnlyAfterExternalVerification(t *testing.T) {
 							}
 							r := bufio.NewReader(ch)
 							for i := 0; i < 6; i++ {
-								if _, e := r.ReadString('\n'); e != nil {
+								line, e := r.ReadString('\n')
+								if tc.update && i == 3 && line != "update:both:legacy\n" {
+									t.Error("missing update version guard")
+								}
+								if tc.update && i == 4 {
+									env, decodeErr := base64.StdEncoding.DecodeString(strings.TrimSpace(line))
+									if decodeErr != nil || bytes.Contains(env, []byte("ANTHROPIC_API_KEY")) || !bytes.Contains(env, []byte("GATEWAY_TOKEN=")) {
+										t.Error("invalid update settings")
+									}
+								}
+								if e != nil {
 									decisions <- "eof"
 									return
 								}
@@ -419,7 +430,15 @@ func TestProvisionCommitsOnlyAfterExternalVerification(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			var progress []string
-			_, err = c.Provision(ctx, Deployment{ID: "test", Mode: "subscription", TunnelToken: strings.Repeat("a", 64)}, b.Bytes(), func(s string) { progress = append(progress, s) })
+			if tc.update {
+				info, updateErr := c.Update(ctx, Deployment{ID: "test", Mode: "api", APIPort: 28080, TunnelPort: 28081, TunnelToken: strings.Repeat("a", 64), GatewayToken: strings.Repeat("b", 64), APIKey: "unused"}, b.Bytes(), Legacy)
+				err = updateErr
+				if healthy && info.Version != ServerVersion {
+					t.Error("missing release version")
+				}
+			} else {
+				_, err = c.Provision(ctx, Deployment{ID: "test", Mode: "subscription", TunnelToken: strings.Repeat("a", 64)}, b.Bytes(), func(s string) { progress = append(progress, s) })
+			}
 			if healthy && err != nil {
 				t.Fatalf("healthy: %v", err)
 			}

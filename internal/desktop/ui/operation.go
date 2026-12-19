@@ -51,6 +51,8 @@ func (o *operation) start(phase string, fn func(context.Context) error) error {
 }
 func operationError(phase string) string {
 	switch phase {
+	case "updating":
+		return "Не удалось подтвердить обновление. Подключитесь снова и проверьте версию сервера."
 	case "checking":
 		return "Не удалось проверить Docker. Установите и запустите Docker Desktop или локальный совместимый демон."
 	case "connecting", "reconnecting":
