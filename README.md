@@ -1,54 +1,57 @@
+<p align="center"><strong>English</strong> · <a href="README.ru.md">Русский</a></p>
+
 <p align="center">
-  <img src="docs/assets/relay-header.svg" alt="Relay — Claude Code через ваш сервер" width="100%">
+  <img src="docs/assets/relay-header.en.svg" alt="Relay — Claude Code via your server" width="1120">
 </p>
-<p align="center"><strong>Личный шлюз на Go и мастер настройки для Claude Code.</strong><br>Ваш VPS, официальный клиент и отдельное окружение для проекта.</p>
-<p align="center"><a href="#начать-работу">Начать работу</a> · <a href="docs/README.md">Документация</a> · <a href="docs/architecture.md">Архитектура</a> · <a href="docs/desktop-verification.md">Что проверено</a></p>
+<p align="center"><strong>A personal Go gateway and setup wizard for Claude Code.</strong><br>Run the official client in an isolated workspace and route its traffic through your VPS.</p>
+<p align="center"><a href="#getting-started">Getting started</a> · <a href="#documentation">Documentation</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/desktop-verification.md">Beta checks</a></p>
 
-> **Локальная бета.** Исходники доступны, публичный релиз готовых приложений пока не выпущен.
-> macOS, Windows и Linux собираются для amd64 и arm64; живые проверки выполнены на macOS/OrbStack и Ubuntu arm64.
-> Настоящий вход Claude, остальные нативные платформы и подпись приложений ещё требуют приёмки.
+> **Local beta.** Build from source. Public installers are pending. The build script targets
+> macOS, Windows and Linux on amd64 and arm64. Live checks have covered macOS with
+> OrbStack and Ubuntu arm64. Real Claude sign-in, native platform coverage and
+> application signing are still pending. The wizard supports Russian and English. Detailed guides are in Russian.
 
-## Что умеет Relay
+## What Relay does
 
-| Возможность | Как это работает |
+| Feature | How it works |
 | --- | --- |
-| **Настройка через мастер** | Выбор проекта, SSH-вход, проверка отпечатка сервера и установка на VPS. |
-| **API и подписка** | Серверный API-ключ либо штатный вход официального Claude Code. |
-| **Изолированная сеть** | Claude, его инструменты и браузер входа работают в Docker worker с `network=none`; выход идёт через SSH и VPS. |
-| **Продолжение работы** | Профиль и история сохраняются. Повторное открытие возвращает к работающему Relay. |
-| **Восстановление после сбоя** | Подтверждённая установка не теряется из-за ошибки запуска локального worker. |
-| **Контроль секретов** | По умолчанию SSH-данные только в памяти; системное хранилище — по явному выбору. |
+| Guided setup | Choose a project, connect over SSH, verify the host fingerprint and install the gateway. |
+| Two access methods | Use a server-side Anthropic API key, sign in through Claude Code with a subscription, or configure both. |
+| Network isolation | Claude Code, its tools and the sign-in browser run in a Docker worker with `network=none`. Relay carries traffic over SSH to your VPS. |
+| Session history | Reopen the wizard to return to the running service. Profiles and client data persist across restarts. |
+| Recovery | If local setup fails after server installation, reconnect with your saved profile to reuse the deployment. |
+| Credentials | SSH credentials stay in memory by default. You can opt into the system credential store. |
 
-<p align="center"><img src="docs/assets/relay-desktop.png" alt="Настоящий интерфейс Relay: новая и продолжаемая сессии, защищённый браузер" width="760"></p>
+<p align="center"><img src="docs/assets/relay-desktop.png" alt="Relay wizard with new session, resume and protected browser controls" width="760"></p>
 
-## Начать работу
+## Getting started
 
-### Через приложение
+### Desktop wizard
 
-Понадобятся запущенный **Docker Desktop** или **OrbStack**, удалённый сервер
-**Ubuntu 24.04** с SSH-доступом и папка проекта.
+You need a local Docker daemon, a project folder and SSH access to an Ubuntu 24.04
+server with root or sudo privileges. On macOS, use Docker Desktop or OrbStack.
+For one installation we recommend **2 vCPUs, 4 GB RAM, 30 GB SSD and a static IPv4 address**.
+Desktop uses SSH and requires no domain. See [VPS requirements](docs/vps.md).
 
-Рекомендуемый VPS для одной установки: **2 vCPU · 4 ГБ RAM · 30 ГБ SSD ·
-постоянный IPv4**. Домен для Desktop не нужен.
-[Требования к VPS, портам и расположению →](docs/vps.md)
+1. [Build the desktop archives](#development). Extract the archive in `dist/` for your OS and CPU. Open `Relay.app` on macOS, `relay-desktop.exe` on Windows or `./relay-desktop` on Linux.
+2. Choose **English** in the header or keep the default Russian. Click **Проверить Docker** (Check Docker). Enter your SSH details, choose a project folder and select an access method.
+3. Click **Проверить подключение** (Check connection). Compare the SSH fingerprint with your hosting provider’s records before confirming.
+4. Click **Продолжить настройку** (Continue setup). Relay prepares the server and local worker. A ready status confirms connectivity only.
+5. Click **Новая сессия** (New session). The first launch installs the official Claude Code client. If prompted, use **Открыть защищённый браузер** (Open protected browser) to sign in.
 
-1. Откройте сборку своей ОС: `Relay.app`, `relay-desktop.exe` или Linux executable `relay-desktop`.
-2. Проверьте Docker, выберите папку проекта и способ доступа к Claude.
-3. Введите SSH-данные, сверьте отпечаток сервера и продолжите установку.
-4. Откройте новую сессию. Первый запуск установит официальный Claude Code; вход выполняется самим клиентом в защищённом браузере.
+Closing the tab keeps Relay running. Launch the executable again to reopen the wizard.
+Choose **Продолжить сессию** (Resume session) to return to a saved conversation.
+Use **Завершить Relay** (Quit Relay) to stop the service.
 
-Закрытая вкладка не завершает соединение. Запустите приложение снова, чтобы
-вернуться к нему. Для остановки используйте **«Завершить Relay»**.
+### Server only
 
-Сборки пока готовятся из исходников: [инструкция для разработчика](docs/development.md).
-Результат — шесть неподписанных архивов в `dist/`; они не хранятся в Git.
-Подробный путь настройки и восстановления — в [руководстве пользователя](docs/getting-started.md).
+For the Anthropic SDK or another client that supports a custom base URL, install
+the API gateway on a Linux server with Docker Engine and Docker Compose **2.30+**.
+Public API access requires an API key, a domain pointing to the server and inbound
+TCP ports 80 and 443. Subscription mode uses SSH and CONNECT for the official
+Claude Code client. It does not provide API access to other clients.
 
-### Только сервер
-
-Для Anthropic SDK и других клиентов с custom base URL можно использовать
-серверный API-шлюз без Desktop-мастера. Подписочный CONNECT предназначен
-для официального Claude Code и не превращает подписку в универсальный API.
+Run these commands on the server.
 
 ```bash
 git clone https://github.com/romanovevgeniy/personal-relay.git
@@ -56,43 +59,43 @@ cd personal-relay
 bash install.sh
 ```
 
-Выполняйте установку на подготовленном сервере с Docker и Compose.
-Для публичного API-профиля нужен домен; Desktop-мастер использует SSH и домена не требует.
-[Серверная установка, настройки и эксплуатация →](docs/server.md)
+A manual installation leaves client network isolation up to you.
+See [server setup and maintenance](docs/server.md).
 
-## Как проходит запрос
+## Request path
 
 ```mermaid
 flowchart LR
-    subgraph Computer["Ваш компьютер"]
-        UI["Relay · локальный мастер"]
+    subgraph Computer["Your computer"]
+        UI["Relay · local wizard"]
         subgraph Worker["Docker worker · network=none"]
-            Claude["Официальный Claude Code"]
-            Browser["Браузер входа"]
+            Claude["Official Claude Code"]
+            Browser["Sign-in browser"]
         end
         Claude -->|stdio bridge| UI
         Browser -->|stdio bridge| UI
     end
-    UI -->|SSH| VPS["Ваш VPS · API / CONNECT"]
-    VPS -->|HTTPS| Provider["Anthropic / службы входа"]
+    UI -->|SSH| VPS["Your VPS · API / CONNECT"]
+    VPS -->|HTTPS| Provider["Anthropic / sign-in services"]
 ```
 
-Остальные программы компьютера используют свою обычную сеть. При потере Relay
-worker не получает прямой маршрут. Запросы к модели автоматически не повторяются.
+Other applications keep their usual network connection. If Relay disconnects,
+the worker has no direct fallback. Relay never automatically retries model requests.
 
-## Границы беты
+## Beta limitations
 
-- Защищается окружение, запущенное через Relay. Обычный браузер и сторонние клиенты вне него в эту область не входят.
-- Нужны собственный доступ к Anthropic и подходящий удалённый сервер. Relay не создаёт аккаунты и не гарантирует принятие серверного IP.
-- Команды агента выполняются в Linux-контейнере с выбранной папкой проекта; локальные инструменты основной ОС автоматически не передаются внутрь.
-- Chromium в проверенном OrbStack запускается без внутренней renderer sandbox. Сохраняются nonroot, `network=none`, cap-drop, seccomp и no-new-privileges контейнера.
-- Проверки на одной конфигурации не доказывают отсутствие IP-утечек на всех ОС. Полная сетевая матрица, реальный OAuth/SSO, нативные Windows/Linux и подпись остаются условиями публичного выпуска.
+- Isolation covers only the Relay workspace. Your regular browser and external clients use the host network.
+- Bring your own Anthropic access and VPS. Relay cannot guarantee that the provider will accept your server IP.
+- Agent commands run in a Linux container with access to the selected project folder. Host tools are unavailable unless installed in the container.
+- On the tested OrbStack setup, Chromium runs without its internal renderer sandbox. Container controls include a non-root user, `network=none`, dropped capabilities, seccomp and no-new-privileges.
+- Tests on one configuration cannot rule out IP leaks across platforms. The full network test matrix, live OAuth/SSO, native Windows and Linux testing and signing remain release requirements.
 
-[Архитектурные решения](docs/decisions/0001-desktop-isolation.md) ·
-[Результаты проверки](docs/desktop-verification.md) ·
-[Устранение проблем](docs/troubleshooting.md)
+See the [isolation decision](docs/decisions/0001-desktop-isolation.md) and [verification report](docs/desktop-verification.md).
 
-## Разработка
+## Development
+
+Use Go 1.27+, Bash, tar and zip. Python 3 verifies the archives. Integration tests also require Docker.
+From the repository root, run
 
 ```bash
 go test -race ./...
@@ -101,20 +104,21 @@ bash scripts/build-desktop.sh
 python3 scripts/check-desktop-artifacts.py
 ```
 
-Нужен Go 1.27+. Для сборки архивов также используются Bash, tar и zip;
-интеграционные проверки требуют Docker и Python 3.
-[Устройство проекта и команды разработки →](docs/development.md)
+The build produces six unsigned desktop archives and a server bundle in `dist/`.
+A plain `go run ./cmd/relay-desktop` opens the UI without the embedded components required for installation.
 
-## Документация
+## Documentation
 
-| Руководство | Для чего |
+The [documentation index](docs/README.md) and the following guides are in Russian.
+
+| Guide | Topics |
 | --- | --- |
-| [Выбор VPS](docs/vps.md) | Ресурсы, Ubuntu, SSH, порты и расположение сервера. |
-| [Первые шаги](docs/getting-started.md) | Настройка, вход, новые и продолжаемые сессии. |
-| [Архитектура](docs/architecture.md) | Компоненты, поток данных, границы доверия. |
-| [Сервер](docs/server.md) | Ручная установка, API, CONNECT, обновление и параметры. |
-| [Устранение проблем](docs/troubleshooting.md) | Docker, SSH, хранилище, восстановление и диагностика. |
-| [Разработка](docs/development.md) | Сборка, тесты, структура исходников и вклад в проект. |
-| [Приёмка беты](docs/desktop-verification.md) | Подтверждённые результаты и оставшиеся условия выпуска. |
+| [Choosing a VPS](docs/vps.md) | Resources, Ubuntu, SSH, ports and server location |
+| [First steps](docs/getting-started.md) | Setup, sign-in, new sessions and recovery |
+| [Architecture](docs/architecture.md) | Components, data flow and trust boundaries |
+| [Server](docs/server.md) | Manual installation, API, CONNECT, updates and configuration |
+| [Troubleshooting](docs/troubleshooting.md) | Docker, SSH, credentials and diagnostics |
+| [Development](docs/development.md) | Builds, tests, source layout and contributions |
+| [Beta verification](docs/desktop-verification.md) | Completed checks and outstanding release requirements |
 
-Проект независимый и не является официальным продуктом Anthropic.
+Relay is an independent project and is not affiliated with Anthropic.

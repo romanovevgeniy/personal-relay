@@ -43,8 +43,24 @@ python3 scripts/check-desktop-artifacts.py
 Build script встраивает server-only архив и оба Linux worker binary.
 Архитектура worker выбирается по Docker daemon, а не по архитектуре приложения.
 Временные генерируемые assets очищаются после сборки и не коммитятся.
-Обычная source-сборка с placeholder компилируется, но сообщает об отсутствии
-компонентов дистрибутива при попытке установки.
+## Локальный запуск
+
+Для просмотра интерфейса выполните `go run ./cmd/relay-desktop` из корня репозитория.
+Без встроенных компонентов мастер покажет предупреждение на первом экране.
+Для установки на VPS используйте архив, собранный через `scripts/build-desktop.sh`.
+
+Например, на Linux x86-64 после сборки из корня репозитория выполните
+
+```bash
+mkdir -p dist/linux-amd64
+tar -xzf dist/relay-desktop-linux-amd64-beta-unsigned.tar.gz -C dist/linux-amd64
+cd dist/linux-amd64
+./relay-desktop
+```
+
+Для Linux arm64 замените `amd64` на `arm64`. Приложение выбирает свободный
+локальный порт. Для повторного входа запустите тот же файл ещё раз.
+Если браузер не открылся, см. [ручной вход в мастер](troubleshooting.md#ручной-вход-в-мастер).
 
 Перекрёстная сборка не подтверждает native GUI, vault, terminal, picker или ACL.
 Подпись, notarization и публичный релиз выполняются отдельно.

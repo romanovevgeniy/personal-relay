@@ -4,7 +4,44 @@
  const sections = ['preflight','choose','credentials','trust','install','ready'];
  const phases = {checking:'Проверяем Docker…',connecting:'Подключаемся к серверу…',reconnecting:'Восстанавливаем соединение…',building:'Собираем защищённое окружение. Первая сборка может занять несколько минут…',installing:'Настраиваем сервер…','starting-worker':'Запускаем защищённое окружение…',recovering:'Восстанавливаем соединение…',attaching:'Проверяем защищённое соединение…',saving:'Сохраняем профиль…',launching:'Открываем терминал…',disconnecting:'Отключаемся…'};
  let csrf='', checked=false, lastState='', profilesLoaded=false, stopped=false, currentView='';
- const showError = text => {el('error').textContent=text;el('error').hidden=!text;};
+ const language = el('language');
+ const translate = text => language.value === 'en' && Object.hasOwn(relayEnglish, text) ? relayEnglish[text] : text;
+ // Capture only the original UI text. Never translate user data or replace form controls.
+ const labels = [];
+ const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+ while (walker.nextNode()) {
+  const node = walker.currentNode;
+  if (Object.hasOwn(relayEnglish, node.data)) labels.push([node, node.data]);
+ }
+ let lastError = '', progress = '', finished = false;
+ function showError(text) {
+  lastError = text;
+  el('error').textContent = translate(text);
+  el('error').hidden = !text;
+ }
+ function renderLanguage() {
+  document.documentElement.lang = language.value;
+  language.setAttribute('aria-label', translate('Язык'));
+  if (finished) {
+   document.querySelector('main').textContent = translate('Relay завершён. Вкладку можно закрыть.');
+  } else {
+   el('browser').title = translate('Защищённый браузер');
+   el('progress').textContent = translate(progress);
+   showError(lastError);
+  }
+  for (const [node, original] of labels) node.data = translate(original);
+ }
+ // Relay uses a different loopback port after restart. Store only the locale.
+ try {
+  language.value = document.cookie.split('; ').includes('relay_ui_lang=en') ? 'en' : 'ru';
+ } catch { language.value = 'ru'; }
+ renderLanguage();
+ language.addEventListener('change', () => {
+  renderLanguage();
+  try {
+   document.cookie = 'relay_ui_lang=' + language.value + '; Path=/; Max-Age=31536000; SameSite=Strict';
+  } catch { /* The current tab still works when cookies are restricted. */ }
+ });
  async function request(path, body) {
   const options={cache:'no-store'};
   if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json','X-CSRF-Token':csrf};options.body=JSON.stringify(body)}
@@ -17,9 +54,9 @@
  async function refresh(){
   if(stopped)return;
   try{
-   const s=await request('/api/status');const busy=s.operation.busy; el('assets-error').hidden=s.assetsReady;
-   el('cancel').hidden=!busy;el('progress').hidden=!busy;el('progress').textContent=busy?(phases[s.operation.phase]||'Выполняем действие…'):'';
-   for(const node of document.querySelectorAll('button, input, textarea, select')){if(node.id!=='quit' && node.id!=='cancel')node.disabled=busy}
+   const s=await request('/api/status');if(stopped)return;const busy=s.operation.busy; el('assets-error').hidden=s.assetsReady;
+   el('cancel').hidden=!busy;el('progress').hidden=!busy;progress=busy?(phases[s.operation.phase]||'Выполняем действие…'):'';el('progress').textContent=translate(progress);
+   for(const node of document.querySelectorAll('button, input, textarea, select')){if(node.id!=='quit' && node.id!=='cancel' && node!==language)node.disabled=busy}
    el('confirm-trust').disabled=busy;el('trust-button').disabled=busy||!el('confirm-trust').checked;
    if(!busy && s.operation.phase==='checking' && !s.operation.error)checked=true;
    const error=s.state==='trust-required'?'':s.operation.error;if(error)showError(error);
@@ -52,6 +89,6 @@
  el('open-browser').addEventListener('click',()=>{el('browser-area').hidden=false;el('browser').src='/browser/vnc.html?autoconnect=true&resize=scale&path=browser%2Fwebsockify'});
  el('save-memory').addEventListener('click',()=>perform('/api/save',{memoryOnly:true}));el('disconnect').addEventListener('click',()=>perform('/api/disconnect',{}));
  el('cancel').addEventListener('click',()=>perform('/api/cancel',{}));
- el('quit').addEventListener('click',async()=>{try{await request('/api/quit',{});stopped=true;document.querySelector('main').textContent='Relay завершён. Вкладку можно закрыть.'}catch(e){showError(e.message)}});
+ el('quit').addEventListener('click',async()=>{try{await request('/api/quit',{});stopped=true;finished=true;renderLanguage()}catch(e){showError(e.message)}});
  start();
 })();

@@ -20,3 +20,7 @@ dialog{max-width:460px;width:calc(100% - 32px);border:1px solid var(--line);bord
 .field input,textarea,select{min-width:0;max-width:100%}
 .footer{flex-wrap:wrap}
 @media(max-width:600px){.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.step{min-width:0}.primary{min-width:0;max-width:100%}}
+
+#language{width:auto;padding:6px 9px;font-size:14px;font-weight:500;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink)}
+#language:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:480px){.demo b{display:none}}

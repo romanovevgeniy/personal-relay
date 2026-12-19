@@ -14,7 +14,7 @@ for p in files:
    else:assert b[:4]==b'\x7fELF';assert struct.unpack_from('<H',b,18)[0]=={'amd64':62,'arm64':183}[arch];assert 'relay-desktop.desktop' in t.getnames()
  print('PASS',p.name)
 with tarfile.open(root/'personal-relay.tar.gz') as t:
- names=t.getnames();assert 'go.sum' in names;assert not any('desktop' in n or n.endswith('/.env') or n=='.env' for n in names)
+ names=t.getnames();assert {'go.sum', 'README.md', 'README.ru.md'} <= set(names);assert not any('desktop' in n or n.endswith('/.env') or n=='.env' for n in names)
 print('PASS server-only source bundle')
 with (root/'SHA256SUMS').open('w') as out:
  for p in sorted(files+[root/'personal-relay.tar.gz']):out.write(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n')
