@@ -250,3 +250,57 @@ func TestWizardDefaultDockerCheck(t *testing.T) {
 		t.Fatal("expected a failed Docker preflight")
 	}
 }
+
+func TestWizardRejectsMalformedActions(t *testing.T) {
+	a := wizardFixture(t)
+	for _, action := range []string{"connect", "trust", "server-logs", "update", "install", "save", "reconnect", "disconnect", "launch", "prepare-terminal", "cancel", "quit"} {
+		wizardRequest(t, a, "/api/"+action, []string{"fixture-private"}, 400)
+	}
+	wizardRequest(t, a, "/api/unknown", struct{}{}, 404)
+	if s := wizardStatus(t, a); s.Operation != (operationState{}) {
+		t.Fatal("malformed input started work")
+	}
+	quit := make(chan struct{})
+	a = NewApp(a.store, nil, func() { close(quit) })
+	wizardRequest(t, a, "/api/quit", struct{}{}, 200)
+	select {
+	case <-quit:
+	case <-time.After(time.Second):
+		t.Fatal("quit callback missing")
+	}
+	wizardRequest(t, a, "/api/check", struct{}{}, 409)
+}
+
+func TestWizardSetupPreconditions(t *testing.T) {
+	a := wizardFixture(t)
+	empty := ""
+	input := connectInput{TargetID: &empty, Host: "localhost", Port: 22, User: "alice", PrivateKey: "invalid", Project: t.TempDir(), Mode: "subscription"}
+	a.bundle = nil
+	wizardRequest(t, a, "/api/connect", input, 202)
+	if s := wizardStatus(t, a); s.Operation.Error == "" || s.ID != "" {
+		t.Fatalf("missing bundle: %+v", s)
+	}
+	a.bundle = []byte("fixture")
+	input.Project = filepath.Join(t.TempDir(), "missing")
+	wizardRequest(t, a, "/api/connect", input, 202)
+	if s := wizardStatus(t, a); s.Operation.Error == "" || s.ID != "" {
+		t.Fatalf("missing project: %+v", s)
+	}
+	a.checkDocker = func(context.Context) (string, error) { return "", errors.New("fixture-private") }
+	wizardRequest(t, a, "/api/connect", input, 202)
+	if s := wizardStatus(t, a); s.Operation.Error == "" || s.ID != "" {
+		t.Fatal("Docker failure ignored")
+	}
+	wizardRequest(t, a, "/api/reconnect", idInput{ID: "saved"}, 202)
+	if s := wizardStatus(t, a); s.Operation.Error == "" || s.ID != "" {
+		t.Fatal("Docker failure ignored")
+	}
+}
+
+func TestOperationDiagnostics(t *testing.T) {
+	for phase, part := range map[string]string{"updating": "обновление", "building": "Docker", "installing": "SSH", "starting-worker": "Docker", "attaching": "окружение", "recovering": "соединение", "saving": "паролей", "launching": "терминал", "unknown": "действие"} {
+		if !strings.Contains(operationError(phase), part) {
+			t.Errorf("unexpected diagnostic for %s", phase)
+		}
+	}
+}

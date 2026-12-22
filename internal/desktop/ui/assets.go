@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	workerruntime "personal-relay/internal/desktop/runtime"
@@ -45,7 +46,11 @@ func validateWorker(b []byte, arch string) error {
 
 // ServerBundle rejects source builds without generated distribution assets.
 func ServerBundle() ([]byte, error) {
-	b, err := releaseAssets.ReadFile("assets/server.tar.gz")
+	return serverBundle(releaseAssets)
+}
+
+func serverBundle(assets fs.ReadFileFS) ([]byte, error) {
+	b, err := assets.ReadFile("assets/server.tar.gz")
 	if err != nil {
 		return nil, errors.New("server bundle unavailable; build a desktop distribution")
 	}
@@ -90,6 +95,10 @@ func CheckDocker(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", errors.New("Docker недоступен или не запущен")
 	}
+	return checkDaemon(ctx, docker)
+}
+
+func checkDaemon(ctx context.Context, docker string) (string, error) {
 	endpoint := os.Getenv("DOCKER_HOST")
 	if endpoint == "" || os.Getenv("DOCKER_CONTEXT") != "" {
 		b, err := workerruntime.DockerCommand(ctx, docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
@@ -120,7 +129,11 @@ func WorkerContext(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b, err := releaseAssets.ReadFile("assets/worker-" + arch)
+	return workerContext(releaseAssets, arch)
+}
+
+func workerContext(assets fs.ReadFileFS, arch string) (string, error) {
+	b, err := assets.ReadFile("assets/worker-" + arch)
 	if err != nil {
 		return "", errors.New("worker bundle unavailable; build a desktop distribution")
 	}
@@ -145,7 +158,7 @@ func WorkerContext(ctx context.Context) (string, error) {
 		return "", err
 	}
 	for _, name := range []string{"Dockerfile", "start.sh", "launch.sh", "xdg-open"} {
-		data, e := releaseAssets.ReadFile("assets/" + name)
+		data, e := assets.ReadFile("assets/" + name)
 		if e != nil || len(data) == 0 {
 			return "", errors.New("worker image context unavailable")
 		}

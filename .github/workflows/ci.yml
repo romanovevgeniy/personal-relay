@@ -1,0 +1,125 @@
+name: Relay CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: mkdir reports
+      - run: |
+          go version
+          go mod download
+          go mod verify
+          go vet ./...
+      - name: Race detector and statement coverage
+        run: |
+          go test -race -count=1 -v -coverprofile=reports/coverage.out ./... | tee "$RUNNER_TEMP/go-tests.log"
+          go tool cover -func=reports/coverage.out | tee reports/coverage.txt
+          awk '/^total:/ {found=1; if ($NF+0 < 80) exit 1} END {if (!found) exit 1}' reports/coverage.txt
+      - name: Script tests
+        run: |
+          python3 -B -m unittest discover -s scripts
+          bash scripts/test-install.sh
+          bash scripts/check-deploy.sh
+      - name: Go vulnerability database
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          (cd cmd/relay && govulncheck -scan=module -show=version) | tee reports/govulncheck.txt
+      - name: Record skipped tests
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/go-tests.log" ]]; then
+            awk '/--- SKIP:/' "$RUNNER_TEMP/go-tests.log" > reports/skips.txt
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: go-reports
+          path: reports/
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RELAY_WORKER_IMAGE: relay-desktop-worker:test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: mkdir reports
+      - name: Build test images
+        id: images
+        run: |
+          docker version > reports/docker.txt
+          docker compose version >> reports/docker.txt
+          docker build -t personal-relay:local .
+          context=$(mktemp -d)
+          mkdir "$context/deploy"
+          cp -R deploy/worker "$context/deploy/"
+          CGO_ENABLED=0 go build -trimpath -o "$context/relay-worker" ./cmd/relay-worker
+          docker build -t "$RELAY_WORKER_IMAGE" -f "$context/deploy/worker/Dockerfile" "$context"
+      - name: Worker isolation and recovery
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: bash scripts/test-isolation.sh 2>&1 | tee reports/isolation.log
+      - name: Packaged worker
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: RELAY_TEST_PACKAGED=1 bash scripts/build-desktop.sh 2>&1 | tee reports/packaged.log
+      - name: Server and installer
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: bash scripts/test-runtime.sh 2>&1 | tee reports/runtime.log
+      - name: Caddy
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: bash scripts/test-caddy.sh 2>&1 | tee reports/caddy.log
+      - name: server OS advisories
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: personal-relay:local
+          scanners: vuln
+          vuln-type: os
+          format: json
+          output: reports/server-os.json
+      - name: worker OS advisories
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: ${{ env.RELAY_WORKER_IMAGE }}
+          scanners: vuln
+          vuln-type: os
+          format: json
+          output: reports/worker-os.json
+      - name: Record image IDs and require all integration tests
+        if: always()
+        run: |
+          docker image ls --digests --no-trunc > reports/images.txt
+          awk '/--- SKIP:/' reports/isolation.log reports/packaged.log > reports/skips.txt
+          grep -q '^--- PASS: TestRecoveryOwnershipIntegration ' reports/isolation.log
+          grep -q '^--- PASS: TestIsolationIntegration ' reports/isolation.log
+          grep -q '^--- PASS: TestPackagedWorkerRuntimeIntegration ' reports/packaged.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: docker-reports
+          path: reports/

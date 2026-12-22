@@ -17,6 +17,11 @@ import (
 // The loopback peer returns scripted responses and never executes commands.
 func recoveryPeer(t *testing.T, probeStatus uint32, reply func(ssh.Channel, string)) *Client {
 	t.Helper()
+	return recoveryPeerWithDrop(t, probeStatus, func(ch ssh.Channel, cmd string, _ func() error) { reply(ch, cmd) })
+}
+
+func recoveryPeerWithDrop(t *testing.T, probeStatus uint32, reply func(ssh.Channel, string, func() error)) *Client {
+	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +68,7 @@ func recoveryPeer(t *testing.T, probeStatus uint32, reply func(ssh.Channel, stri
 				if strings.Contains(msg.Command, "sudo -n true") {
 					status = probeStatus
 				} else {
-					reply(ch, msg.Command)
+					reply(ch, msg.Command, conn.Close)
 				}
 				ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
 				break
