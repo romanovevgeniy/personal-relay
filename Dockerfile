@@ -6,7 +6,7 @@ COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /relay ./cmd/relay
 
 FROM alpine:3.23
-RUN apk add --no-cache ca-certificates
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 COPY --from=build /relay /usr/local/bin/relay
 USER 65532:65532
 EXPOSE 8080 8081

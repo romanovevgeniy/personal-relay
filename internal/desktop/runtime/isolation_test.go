@@ -77,6 +77,21 @@ func TestIsolationIntegration(t *testing.T) {
 	if !browserReady {
 		t.Fatal("Chromium or noVNC did not start")
 	}
+	// The worker ships only the static noVNC client. Check its dependencies
+	// over HTTP as well as the WebSocket handshake below.
+	if out, err := run("python3", "-c", `from pathlib import Path
+from urllib.request import build_opener, ProxyHandler
+client = build_opener(ProxyHandler({}))
+for path in ("app/ui.js", "app/styles/base.css", "core/rfb.js",
+             "vendor/pako/lib/zlib/inflate.js", "defaults.json", "mandatory.json", "package.json"):
+    with client.open("http://127.0.0.1:6080/" + path, timeout=3) as response:
+        if not response.read(1):
+            raise RuntimeError("empty noVNC resource: " + path)
+if not Path("/usr/share/doc/novnc/copyright").is_file():
+    raise RuntimeError("missing noVNC license")
+`); err != nil {
+		t.Fatalf("noVNC client: %v %s", err, out)
+	}
 	time.Sleep(2 * time.Second)
 	if _, e = run("pgrep", "-f", "/usr/lib/chromium/chromium.*--incognito"); e != nil {
 		t.Fatal("Chromium did not remain running")
