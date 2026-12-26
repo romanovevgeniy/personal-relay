@@ -91,32 +91,61 @@ func localDockerEndpoint(endpoint string) bool {
 
 // CheckDocker validates a local socket endpoint and asks the actual daemon for its architecture.
 func CheckDocker(ctx context.Context) (string, error) {
+	_, arch, err := CheckEngine(ctx)
+	return arch, err
+}
+
+type engineError string
+
+func (e engineError) Error() string { return string(e) }
+
+func CheckEngine(ctx context.Context) (string, string, error) {
 	docker, err := workerruntime.ResolveDocker()
 	if err != nil {
-		return "", errors.New("Docker недоступен или не запущен")
+		return "", "", engineError("Проверьте RELAY_ENGINE и наличие Docker или Podman в PATH.")
 	}
-	return checkDaemon(ctx, docker)
+	name := "Docker"
+	if workerruntime.IsPodman(docker) {
+		name = "Podman"
+	}
+	arch, err := checkDaemon(ctx, docker)
+	return name, arch, err
 }
 
 func checkDaemon(ctx context.Context, docker string) (string, error) {
+	if workerruntime.IsPodman(docker) {
+		if os.Getenv("CONTAINER_HOST") != "" || os.Getenv("CONTAINER_CONNECTION") != "" {
+			return "", engineError("Для локального Podman снимите CONTAINER_HOST и CONTAINER_CONNECTION.")
+		}
+		b, err := workerruntime.DockerCommand(ctx, docker, "info", "--format", "{{.Host.Arch}} {{.Host.Security.Rootless}}").Output()
+		fields := strings.Fields(string(b))
+		if err != nil || len(fields) != 2 || fields[1] != "true" {
+			return "", engineError("Нужен локальный Podman без root. Проверьте podman info.")
+		}
+		arch := daemonArchitecture(fields[0])
+		if arch == "" {
+			return "", engineError("Архитектура Podman не поддерживается.")
+		}
+		return arch, nil
+	}
 	endpoint := os.Getenv("DOCKER_HOST")
 	if endpoint == "" || os.Getenv("DOCKER_CONTEXT") != "" {
 		b, err := workerruntime.DockerCommand(ctx, docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
 		if err != nil {
-			return "", errors.New("Docker недоступен или не запущен")
+			return "", engineError("Docker недоступен или не запущен")
 		}
 		endpoint = string(b)
 	}
 	if !localDockerEndpoint(endpoint) {
-		return "", errors.New("Нужен локальный Docker через системный сокет")
+		return "", engineError("Нужен локальный Docker через системный сокет")
 	}
 	output, err := workerruntime.DockerCommand(ctx, docker, "info", "--format", "{{.Architecture}}").Output()
 	if err != nil {
-		return "", errors.New("Docker недоступен или не запущен")
+		return "", engineError("Docker недоступен или не запущен")
 	}
 	arch := daemonArchitecture(string(output))
 	if arch == "" {
-		return "", errors.New("архитектура Docker не поддерживается")
+		return "", engineError("архитектура Docker не поддерживается")
 	}
 	return arch, nil
 }

@@ -2,8 +2,8 @@
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
-if [[ $# -gt 1 || ( $# -eq 1 && $1 != --cli ) ]]; then
-  echo 'Usage: bash scripts/build-desktop.sh [--cli]' >&2
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --cli && $1 != --local ) ]]; then
+  echo 'Usage: bash scripts/build-desktop.sh [--cli|--local]' >&2
   exit 2
 fi
 ASSETS="$ROOT/internal/desktop/ui/assets"
@@ -20,13 +20,17 @@ for arch in amd64 arm64; do
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$ASSETS/worker-$arch" ./cmd/relay-worker
 done
 for f in Dockerfile start.sh launch.sh xdg-open; do cp "deploy/worker/$f" "$ASSETS/$f"; done
+if [[ ${RELAY_TEST_PACKAGED:-0} == 1 ]]; then
+  go test -count=1 -v ./internal/desktop/ui -run "^TestPackagedWorkerRuntimeIntegration$"
+fi
+if [[ ${1:-} == --local ]]; then
+  CGO_ENABLED=0 go build -trimpath -o "$ROOT/dist/relay-desktop$(go env GOEXE)" ./cmd/relay-desktop
+  exit 0
+fi
 if [[ ${1:-} == --cli ]]; then
   CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -X main.cliDefault=1' -o "$ROOT/dist/relay-cli$(go env GOEXE)" ./cmd/relay-desktop
   echo "Built $ROOT/dist/relay-cli$(go env GOEXE)"
   exit 0
-fi
-if [[ ${RELAY_TEST_PACKAGED:-0} == 1 ]]; then
-  go test -count=1 -v ./internal/desktop/ui -run "^TestPackagedWorkerRuntimeIntegration$"
 fi
 for arch in amd64 arm64; do
   mac="$STAGING/mac-$arch/Relay.app/Contents"

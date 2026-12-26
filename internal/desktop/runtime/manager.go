@@ -57,11 +57,12 @@ func runArgs(c Config) ([]string, error) {
 }
 
 type inspect struct {
-	Config          inspectConfig
-	HostConfig      hostConfig
-	Mounts          []mount
-	State           struct{ Running bool }
-	NetworkSettings struct{ Ports map[string]json.RawMessage }
+	EffectiveCaps, BoundingCaps json.RawMessage
+	Config                      inspectConfig
+	HostConfig                  hostConfig
+	Mounts                      []mount
+	State                       struct{ Running bool }
+	NetworkSettings             struct{ Ports map[string]json.RawMessage }
 }
 type inspectConfig struct {
 	Image, User, WorkingDir string
@@ -98,12 +99,18 @@ func safeEnv(env []string) bool {
 	}
 	return len(seen) == len(required)
 }
-func validateInspect(b []byte, c Config) error {
+func validateInspect(b []byte, c Config) error { return validateEngineInspect(b, c, false) }
+func validateEngineInspect(b []byte, c Config, podman bool) error {
 	var items []inspect
 	if json.Unmarshal(b, &items) != nil || len(items) != 1 {
 		return errors.New("invalid worker inspect")
 	}
 	x := items[0]
+	if podman {
+		if err := normalizePodman(&x, c); err != nil {
+			return err
+		}
+	}
 	h := x.HostConfig
 	has := func(xs []string, s string) bool {
 		for _, v := range xs {
@@ -143,6 +150,9 @@ func New(c Config) (*Manager, error) {
 	}
 	docker, e := ResolveDocker()
 	if e != nil {
+		if os.Getenv("RELAY_ENGINE") != "" {
+			return nil, e
+		}
 		docker = "docker"
 	}
 	return &Manager{Config: c, Docker: docker}, nil
@@ -153,6 +163,9 @@ func (m *Manager) command(ctx context.Context, args ...string) *exec.Cmd {
 func (m *Manager) run(ctx context.Context, args ...string) ([]byte, error) {
 	out, e := m.command(ctx, args...).Output()
 	if e != nil {
+		if IsPodman(m.Docker) {
+			return nil, errors.New("Podman operation failed")
+		}
 		return nil, errors.New("Docker operation failed")
 	}
 	return out, nil
@@ -162,7 +175,7 @@ func (m *Manager) Inspect(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	if err := validateInspect(b, m.Config); err != nil {
+	if err := validateEngineInspect(b, m.Config, IsPodman(m.Docker)); err != nil {
 		return err
 	}
 	var items []inspect
@@ -171,21 +184,47 @@ func (m *Manager) Inspect(ctx context.Context) error {
 	}
 	return nil
 }
+
+var ErrProjectAccess = errors.New("Podman cannot access the project directory")
+
+func (m *Manager) checkStarted(ctx context.Context) error {
+	if err := m.Inspect(ctx); err != nil {
+		return err
+	}
+	if IsPodman(m.Docker) {
+		// Reading the directory also checks SELinux permissions without modifying the checkout.
+		if err := m.command(ctx, "exec", name(m.Config), "/bin/sh", "-c", "test -w /workspace && ls -A /workspace >/dev/null").Run(); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return ErrProjectAccess
+		}
+	}
+	return nil
+}
+
 func (m *Manager) Create(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if b, e := m.run(ctx, "inspect", name(m.Config)); e == nil {
-		if e = validateInspect(b, m.Config); e != nil {
+		if e = validateEngineInspect(b, m.Config, IsPodman(m.Docker)); e != nil {
 			return e
 		}
 		_, e = m.run(ctx, "start", name(m.Config))
-		return e
+		if e != nil || !IsPodman(m.Docker) {
+			return e
+		}
+		return m.checkStarted(ctx)
 	}
 	c := m.Config
 	if _, e := m.run(ctx, "volume", "create", name(c)+"-home"); e != nil {
 		return e
 	}
-	_, e := m.run(ctx, "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges", "--user", "0:0", "--entrypoint", "/bin/chown", "--mount", "type=volume,src="+name(c)+"-home,dst=/home/relay", c.Image, fmt.Sprintf("%d:%d", c.UID, c.GID), "/home/relay")
+	initArgs := []string{"run", "--rm", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges", "--user", "0:0", "--entrypoint", "/bin/chown", "--mount", "type=volume,src=" + name(c) + "-home,dst=/home/relay", c.Image, fmt.Sprintf("%d:%d", c.UID, c.GID), "/home/relay"}
+	if IsPodman(m.Docker) {
+		initArgs = append([]string{"run", "--userns", "keep-id", "--pull=never", "--http-proxy=false"}, initArgs[1:]...)
+	}
+	_, e := m.run(ctx, initArgs...)
 	if e != nil {
 		return e
 	}
@@ -193,10 +232,21 @@ func (m *Manager) Create(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	if IsPodman(m.Docker) {
+		// Only relabel an explicitly named, dedicated checkout.
+		if target := os.Getenv("RELAY_PODMAN_RELABEL"); target != "" && target == c.Project {
+			for i, arg := range a {
+				if arg == "type=bind,src="+c.Project+",dst=/workspace" {
+					a[i] += ",relabel=private"
+				}
+			}
+		}
+		a = append([]string{"run", "--userns", "keep-id", "--ipc", "private", "--hostname", "relay", "--http-proxy=false", "--pull=never"}, a[1:]...)
+	}
 	if _, e = m.run(ctx, a...); e != nil {
 		return e
 	}
-	return m.Inspect(ctx)
+	return m.checkStarted(ctx)
 }
 
 type process struct {

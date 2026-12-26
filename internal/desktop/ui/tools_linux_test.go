@@ -112,3 +112,24 @@ func TestTerminalPreconditions(t *testing.T) {
 		t.Fatal("remote daemon")
 	}
 }
+
+func TestLocalPodmanProbe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "podman")
+	if err := os.WriteFile(path, []byte(`#!/bin/sh
+[ "$1" = --remote=false ] && [ "$2" = info ] || exit 1
+echo "$TEST_INFO"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONTAINER_CONNECTION", "")
+	for _, tc := range []struct{ info, host, want string }{
+		{"amd64 true", "", "amd64"}, {"aarch64 true", "", "arm64"}, {"amd64 false", "", ""}, {"unknown true", "", ""}, {"amd64 true", "ssh://remote", ""},
+	} {
+		t.Setenv("CONTAINER_HOST", tc.host)
+		t.Setenv("TEST_INFO", tc.info)
+		arch, err := checkDaemon(t.Context(), path)
+		if arch != tc.want || (err == nil) != (tc.want != "") {
+			t.Errorf("%+v: %s %v", tc, arch, err)
+		}
+	}
+}

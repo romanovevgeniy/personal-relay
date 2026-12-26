@@ -2,6 +2,16 @@
 
 [← Документация](README.md) · [Архитектура](architecture.md)
 
+## Локальный запуск Desktop
+
+Из корня репозитория запустите `./scripts/dev.sh`. Скрипт собирает приложение для текущей ОС с серверным архивом и двумя worker, выполняет `cli doctor` и открывает мастер. Для запуска без браузера добавьте `--no-open`. Перед перезапуском завершите прежний Relay через мастер, иначе откроется уже работающая версия.
+
+По умолчанию Relay предпочитает Docker. На Linux поддерживается локальный Podman без root, в том числе при установленном podman-docker или стандартном сокете Podman в DOCKER_HOST. Явный Docker-контекст или другой DOCKER_HOST сохраняет выбор Docker. Задать движок вручную можно через `RELAY_ENGINE=podman ./scripts/dev.sh` или `RELAY_ENGINE=docker ./scripts/dev.sh`. Для Podman нужны локальные пользовательские пространства имён и доступ к папке проекта. Уберите CONTAINER_HOST и CONTAINER_CONNECTION. Удалённый сервер по-прежнему использует Docker.
+
+При SELinux Enforcing доступ к файлам может быть запрещён. Только для отдельной рабочей копии можно передать `RELAY_PODMAN_RELABEL=/абсолютный/путь/к/копии ./scripts/dev.sh` и выбрать эту папку при создании worker. Podman рекурсивно меняет метки файлов на приватные для контейнера. Не указывайте домашний каталог или папку, которую используют другие контейнеры. По умолчанию метки не меняются.
+
+Для проверки контейнера на Alpine выполните `RELAY_TEST_PODMAN=1 go test -count=1 ./internal/desktop/runtime -run TestLocalPodmanWorker`. Полный тест с Chromium запускается командой `RELAY_ENGINE=podman RELAY_TEST_PACKAGED=1 bash scripts/build-desktop.sh --local`.
+
 ## Подготовка
 
 - Go 1.27.5+; зависимости зафиксированы в `go.mod` и `go.sum`.

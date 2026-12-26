@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"sync"
+
+	workerruntime "personal-relay/internal/desktop/runtime"
 )
 
 var errBusy = errors.New("operation already in progress")
@@ -37,7 +39,12 @@ func (o *operation) start(phase string, fn func(context.Context) error) error {
 		o.mu.Lock()
 		o.state.Busy = false
 		if err != nil {
-			if errors.Is(err, context.Canceled) {
+			var diagnostic engineError
+			if errors.Is(err, workerruntime.ErrProjectAccess) {
+				o.state.Error = "Podman не может открыть проект. Проверьте права на папку и метки SELinux. Для отдельной копии см. RELAY_PODMAN_RELABEL в docs/development.md."
+			} else if errors.As(err, &diagnostic) {
+				o.state.Error = diagnostic.Error()
+			} else if errors.Is(err, context.Canceled) {
 				o.state.Error = "Операция остановлена."
 			} else {
 				o.state.Error = operationError(o.state.Phase)
@@ -58,19 +65,19 @@ func operationError(phase string) string {
 	case "connecting", "reconnecting":
 		return "Не удалось подключиться. Проверьте адрес, данные SSH и доступность сервера."
 	case "building":
-		return "Не удалось собрать локальное окружение. Проверьте, что Docker запущен, есть интернет и свободное место."
+		return "Не удалось собрать локальное окружение. Проверьте Docker или Podman, доступ в интернет и свободное место."
 	case "installing":
 		return "Не удалось настроить сервер. Проверьте SSH-доступ, Ubuntu 24.04 и доступ сервера к интернету."
 	case "starting-worker":
-		return "Не удалось запустить локальное окружение. Проверьте состояние Docker и выбранную папку проекта."
+		return "Не удалось запустить локальное окружение. Проверьте Docker или Podman и права на папку проекта."
 	case "attaching":
-		return "Локальное окружение не ответило. Проверьте Docker и повторите подключение."
+		return "Локальное окружение не ответило. Проверьте Docker или Podman и повторите подключение."
 	case "recovering":
 		return "Не удалось восстановить соединение. Проверьте доступ к серверу и повторите подключение."
 	case "saving":
 		return "Не удалось сохранить профиль. Проверьте системное хранилище паролей или выберите хранение только до выхода."
 	case "launching":
-		return "Не удалось открыть терминал. Установите системный терминал и убедитесь, что Docker запущен."
+		return "Не удалось открыть терминал. Установите системный терминал и проверьте Docker или Podman."
 	default:
 		return "Не удалось выполнить действие. Проверьте подключение и повторите попытку."
 	}

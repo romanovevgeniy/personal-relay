@@ -108,11 +108,11 @@ func cliCommand(args []string, root string) error {
 		if cmd == "doctor" {
 			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			arch, err := ui.CheckDocker(ctx)
+			engine, arch, err := ui.CheckEngine(ctx)
 			if err != nil {
 				return err
 			}
-			fmt.Println("Docker:", arch)
+			fmt.Println(engine+":", arch)
 			if _, err = ui.ServerBundle(); err != nil {
 				return err
 			}

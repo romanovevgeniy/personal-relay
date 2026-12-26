@@ -1,4 +1,4 @@
-FROM debian:trixie-slim AS novnc
+FROM docker.io/library/debian:trixie-slim AS novnc
 # Extract the browser client without installing the server-side novnc tools.
 WORKDIR /tmp
 RUN apt-get update && apt-get download novnc && \
@@ -6,7 +6,7 @@ RUN apt-get update && apt-get download novnc && \
     cd /client/usr/share/novnc && mkdir /static && \
     cp -R app core vendor vnc.html defaults.json mandatory.json /static/
 
-FROM debian:trixie-slim
+FROM docker.io/library/debian:trixie-slim
 RUN apt-get update && apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
         ca-certificates chromium xvfb x11-utils x11vnc websockify curl bash git xdg-utils util-linux procps && \

@@ -23,12 +23,27 @@ func ResolveDocker() (string, error) {
 	default:
 		known = []string{"/usr/bin/docker", "/usr/local/bin/docker", "/snap/bin/docker"}
 	}
-	return resolveDocker(os.Getenv("PATH"), known, goruntime.GOOS == "windows")
+	docker, _ := resolveDocker(os.Getenv("PATH"), known, goruntime.GOOS == "windows")
+	choice := os.Getenv("RELAY_ENGINE")
+	host := os.Getenv("DOCKER_HOST")
+	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
+	localPodmanSocket := goruntime.GOOS == "linux" && filepath.IsAbs(runtimeDir) && host == "unix://"+filepath.Join(runtimeDir, "podman", "podman.sock")
+	// Never silently redirect an explicitly configured Docker endpoint.
+	if (choice == "" || choice == "auto") && ((host != "" && !localPodmanSocket) || os.Getenv("DOCKER_CONTEXT") != "") {
+		choice = "docker"
+	}
+	podman := localPodman()
+	if (choice == "" || choice == "auto") && localPodmanSocket && podman != "" {
+		choice = "podman"
+	}
+	return resolveEngine(docker, podman, choice)
 }
 func resolveDocker(path string, known []string, windows bool) (string, error) {
-	name := "docker"
+	return resolveCLI(path, known, windows, "docker")
+}
+func resolveCLI(path string, known []string, windows bool, name string) (string, error) {
 	if windows {
-		name = "docker.exe"
+		name += ".exe"
 	}
 	candidates := append([]string(nil), known...)
 	for _, dir := range filepath.SplitList(path) {
@@ -51,6 +66,9 @@ func resolveDocker(path string, known []string, windows bool) (string, error) {
 // DockerCommand confines PATH additions to the Docker subprocess, including
 // the CLI directory where Docker Desktop or OrbStack installs helpers.
 func DockerCommand(ctx context.Context, executable string, args ...string) *exec.Cmd {
+	if IsPodman(executable) {
+		args = append([]string{"--remote=false"}, args...)
+	}
 	cmd := exec.CommandContext(ctx, executable, args...)
 	dirs := []string{filepath.Dir(executable)}
 	switch goruntime.GOOS {

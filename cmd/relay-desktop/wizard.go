@@ -212,7 +212,7 @@ func (g *guide) home(root string, initOnly bool) error {
 	for !initOnly {
 		g.title("◆", g.text("С чего начнём?", "How would you like to start?"))
 		if len(profiles) == 0 {
-			g.hint(g.text("Для первого запуска нужны Docker, сервер Ubuntu 24.04 и доступ к Claude.", "You’ll need Docker, an Ubuntu 24.04 server and access to Claude."))
+			g.hint(g.text("Для первого запуска нужны Docker или Podman, сервер Ubuntu 24.04 и доступ к Claude.", "You’ll need Docker or Podman, an Ubuntu 24.04 server and access to Claude."))
 		}
 		var options []string
 		for _, p := range profiles {
@@ -243,15 +243,15 @@ func (g *guide) home(root string, initOnly bool) error {
 		}
 	}
 	g.step(1, g.text("Проверка компьютера", "Computer check"))
-	g.hint(g.text("Docker нужен для запуска Claude Code в отдельном контейнере.", "Docker runs Claude Code in an isolated container."))
+	g.hint(g.text("Docker или Podman нужен для запуска Claude Code в отдельном контейнере.", "Docker or Podman runs Claude Code in an isolated container."))
 	check, cancel := context.WithTimeout(ctx, 15*time.Second)
-	arch, err := ui.CheckDocker(check)
+	engine, arch, err := ui.CheckEngine(check)
 	cancel()
 	if err != nil {
 		g.hint("https://docs.docker.com/get-started/get-docker/")
-		return errors.New(g.text("Запустите локальный Docker и повторите проверку.", "Start local Docker and retry the check."))
+		return errors.New(g.text("Проверьте Docker или Podman через relay-cli doctor.", "Check Docker or Podman with relay-cli doctor."))
 	}
-	g.ok("Docker · " + arch)
+	g.ok(engine + " · " + arch)
 	if selected == nil {
 		if _, err = ui.ServerBundle(); err != nil {
 			return errors.New(g.text("Соберите полную версию: ", "Build the full app: ") + "bash scripts/build-desktop.sh --cli")

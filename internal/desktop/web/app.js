@@ -3,7 +3,7 @@
  let openProtectedBrowser = location.search === '?browser=1';
  const el = id => document.getElementById(id);
  const sections = ['preflight','choose','credentials','trust','install','ready'];
- const phases = {updating:'Обновляем сервер и проверяем соединение…',checking:'Проверяем Docker…',connecting:'Подключаемся к серверу…',reconnecting:'Восстанавливаем соединение…',building:'Собираем защищённое окружение. Первая сборка может занять несколько минут…',installing:'Настраиваем сервер…','starting-worker':'Запускаем защищённое окружение…',recovering:'Восстанавливаем соединение…',attaching:'Проверяем защищённое соединение…',saving:'Сохраняем профиль…',launching:'Открываем терминал…',disconnecting:'Отключаемся…'};
+ const phases = {updating:'Обновляем сервер и проверяем соединение…',checking:'Проверяем Docker или Podman…',connecting:'Подключаемся к серверу…',reconnecting:'Восстанавливаем соединение…',building:'Собираем защищённое окружение. Первая сборка может занять несколько минут…',installing:'Настраиваем сервер…','starting-worker':'Запускаем защищённое окружение…',recovering:'Восстанавливаем соединение…',attaching:'Проверяем защищённое соединение…',saving:'Сохраняем профиль…',launching:'Открываем терминал…',disconnecting:'Отключаемся…'};
  let csrf='', checked=false, lastState='', profilesLoaded=false, stopped=false, currentView='';
  const language = el('language');
  const translate = text => language.value === 'en' && Object.hasOwn(relayEnglish, text) ? relayEnglish[text] : text;

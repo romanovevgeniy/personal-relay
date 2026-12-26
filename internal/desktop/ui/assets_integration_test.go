@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -42,21 +41,26 @@ func TestPackagedWorkerRuntimeIntegration(t *testing.T) {
 	id := "test-asset-" + suffix
 	image := "personal-relay-worker-test-" + suffix
 	container := "relay-desktop-" + id
-	defer func() {
-		_ = exec.Command("docker", "rm", "-f", container).Run()
-		_ = exec.Command("docker", "volume", "rm", container+"-home").Run()
-		_ = exec.Command("docker", "image", "rm", image).Run()
-	}()
 	project := t.TempDir()
 	m, err := workerruntime.New(workerruntime.Config{ID: id, Project: project, Image: image})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = workerruntime.DockerCommand(cleanup, m.Docker, "rm", "-f", container).Run()
+		_ = workerruntime.DockerCommand(cleanup, m.Docker, "volume", "rm", container+"-home").Run()
+		_ = workerruntime.DockerCommand(cleanup, m.Docker, "image", "rm", image).Run()
+	}()
+	if workerruntime.IsPodman(m.Docker) {
+		t.Setenv("RELAY_PODMAN_RELABEL", m.Config.Project)
+	}
 	if err = m.Build(ctx, dir); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	if err = m.Create(ctx); err != nil {
-		details, _ := exec.Command("docker", "inspect", "--format", "{{.State.Error}}", container).Output()
+		details, _ := workerruntime.DockerCommand(ctx, m.Docker, "inspect", "--format", "{{.State.Error}}", container).Output()
 		t.Fatalf("create: %v (%s)", err, details)
 	}
 	rw, err := m.Attach(ctx)
