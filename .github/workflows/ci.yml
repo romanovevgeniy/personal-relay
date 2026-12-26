@@ -123,3 +123,41 @@ jobs:
         with:
           name: docker-reports
           path: reports/
+
+  podman:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RELAY_ENGINE: podman
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Verify rootless Podman
+        run: |
+          mkdir reports
+          if ! command -v podman >/dev/null || ! command -v newuidmap >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y podman uidmap
+          fi
+          podman --version | tee reports/podman.txt
+          podman info --format '{{.Host.Arch}} rootless={{.Host.Security.Rootless}}' | tee -a reports/podman.txt
+          grep -q 'rootless=true$' reports/podman.txt
+      - name: Worker mounts and restart
+        run: |
+          RELAY_TEST_PODMAN=1 go test -count=1 -v ./internal/desktop/runtime -run '^TestLocalPodmanWorker$' 2>&1 | tee reports/restart.log
+          grep -q '^--- PASS: TestLocalPodmanWorker ' reports/restart.log
+      - name: Packaged worker and browser bridge
+        run: |
+          RELAY_TEST_PACKAGED=1 bash scripts/build-desktop.sh --local 2>&1 | tee reports/packaged.log
+          grep -q '^--- PASS: TestPackagedWorkerRuntimeIntegration ' reports/packaged.log
+          ./dist/relay-desktop cli doctor | tee reports/doctor.txt
+          grep -q '^Podman: ' reports/doctor.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: podman-reports
+          path: reports/
