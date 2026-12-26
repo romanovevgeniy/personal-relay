@@ -188,8 +188,14 @@ func (m *Manager) run(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	return out, nil
 }
+func (m *Manager) inspectContainer(ctx context.Context) ([]byte, error) {
+	if IsPodman(m.Docker) {
+		return m.run(ctx, "container", "inspect", name(m.Config))
+	}
+	return m.run(ctx, "inspect", name(m.Config))
+}
 func (m *Manager) Inspect(ctx context.Context) error {
-	b, e := m.run(ctx, "inspect", name(m.Config))
+	b, e := m.inspectContainer(ctx)
 	if e != nil {
 		return e
 	}
@@ -202,6 +208,8 @@ func (m *Manager) Inspect(ctx context.Context) error {
 	}
 	return nil
 }
+
+var containerID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 var ErrProjectAccess = errors.New("Podman cannot access the project directory")
 
@@ -224,7 +232,7 @@ func (m *Manager) checkStarted(ctx context.Context) error {
 func (m *Manager) Create(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if b, e := m.run(ctx, "inspect", name(m.Config)); e == nil {
+	if b, e := m.inspectContainer(ctx); e == nil {
 		if e = validateEngineInspect(b, m.Config, IsPodman(m.Docker)); e != nil {
 			return e
 		}
@@ -235,7 +243,11 @@ func (m *Manager) Create(ctx context.Context) error {
 		return m.checkStarted(ctx)
 	}
 	c := m.Config
-	if _, e := m.run(ctx, "volume", "create", name(c)+"-home"); e != nil {
+	volumeArgs := []string{"volume", "create"}
+	if IsPodman(m.Docker) {
+		volumeArgs = append(volumeArgs, "--ignore")
+	}
+	if _, e := m.run(ctx, append(volumeArgs, name(c)+"-home")...); e != nil {
 		return e
 	}
 	initArgs := []string{"run", "--rm", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges", "--user", "0:0", "--entrypoint", "/bin/chown", "--mount", "type=volume,src=" + name(c) + "-home,dst=/home/relay", c.Image, fmt.Sprintf("%d:%d", c.UID, c.GID), "/home/relay"}
@@ -250,6 +262,28 @@ func (m *Manager) Create(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	a = m.workerArgs(a)
+	created, err := m.run(ctx, a...)
+	if err != nil {
+		return err
+	}
+	err = m.checkStarted(ctx)
+	// Only discard this new, inaccessible Podman container. Its named home
+	// volume survives, and a retry can apply the requested SELinux mount label.
+	if IsPodman(m.Docker) && errors.Is(err, ErrProjectAccess) {
+		id := strings.TrimSpace(string(created))
+		if !containerID.MatchString(id) {
+			return fmt.Errorf("%w: invalid new container ID", err)
+		}
+		if _, cleanupErr := m.run(ctx, "rm", "-t", "0", "-f", id); cleanupErr != nil {
+			return fmt.Errorf("%w: failed to discard new container", err)
+		}
+	}
+	return err
+}
+
+func (m *Manager) workerArgs(a []string) []string {
+	c := m.Config
 	if IsPodman(m.Docker) {
 		// Only relabel an explicitly named, dedicated checkout.
 		if target := os.Getenv("RELAY_PODMAN_RELABEL"); target != "" && target == c.Project {
@@ -259,12 +293,9 @@ func (m *Manager) Create(ctx context.Context) error {
 				}
 			}
 		}
-		a = append([]string{"run", "--userns", "keep-id", "--ipc", "private", "--hostname", "relay", "--http-proxy=false", "--pull=never"}, a[1:]...)
+		a = append([]string{a[0], "--userns", "keep-id", "--ipc", "private", "--hostname", "relay", "--http-proxy=false", "--pull=never"}, a[1:]...)
 	}
-	if _, e = m.run(ctx, a...); e != nil {
-		return e
-	}
-	return m.checkStarted(ctx)
+	return a
 }
 
 type process struct {

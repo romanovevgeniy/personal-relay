@@ -33,7 +33,7 @@ Usage: relay-cli [--data-dir DIR] COMMAND
   browser                              Open the protected browser via Desktop
   disconnect | cancel | quit           Disconnect, stop an operation or exit
   update --source DIR                  Rebuild CLI in a trusted source checkout
-  doctor | version                     Check Docker and bundled components
+  doctor | version                     Check Docker or Podman and bundled components
 
 Use init --help or connect --help for options. Credentials are never CLI arguments.`
 

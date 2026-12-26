@@ -12,6 +12,13 @@
 
 Для проверки контейнера на Alpine выполните `RELAY_TEST_PODMAN=1 go test -count=1 ./internal/desktop/runtime -run TestLocalPodmanWorker`. Полный тест с Chromium запускается командой `RELAY_ENGINE=podman RELAY_TEST_PACKAGED=1 bash scripts/build-desktop.sh --local`.
 
+На Linux поддерживаются GNOME Terminal, Konsole, xterm и Kitty. Для проверки восстановления при SELinux Enforcing добавьте `RELAY_TEST_SELINUX=1` к тесту Alpine только на системе, где обычный bind mount временного каталога недоступен. Для проверки изоляции готового локального образа используйте следующее.
+
+```bash
+RELAY_ENGINE=podman RELAY_TEST_ISOLATION=1 RELAY_WORKER_IMAGE=localhost/personal-relay-worker:desktop-v1 \
+  go test -count=1 -v ./internal/desktop/runtime -run '^TestIsolationIntegration$'
+```
+
 ## Подготовка
 
 - Go 1.27.5+; зависимости зафиксированы в `go.mod` и `go.sum`.

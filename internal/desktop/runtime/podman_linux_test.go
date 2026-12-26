@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -72,7 +73,7 @@ func TestLocalPodmanWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("RELAY_PODMAN_RELABEL", m.Config.Project)
+	t.Setenv("RELAY_PODMAN_RELABEL", "")
 	dir := t.TempDir()
 	if err = os.MkdirAll(filepath.Join(dir, "deploy/worker"), 0700); err != nil {
 		t.Fatal(err)
@@ -96,6 +97,19 @@ ENTRYPOINT ["/usr/local/bin/start.sh"]
 	defer m.run(ctx, "image", "rm", m.Config.Image)
 	defer m.run(ctx, "volume", "rm", name(m.Config)+"-home")
 	defer m.run(ctx, "rm", "-t", "0", "-f", name(m.Config))
+	if os.Getenv("RELAY_TEST_SELINUX") == "1" {
+		err = m.Create(ctx)
+		if !errors.Is(err, ErrProjectAccess) {
+			t.Fatalf("expected SELinux denial, got %v", err)
+		}
+		if _, inspectErr := m.inspectContainer(ctx); inspectErr == nil {
+			t.Fatal("failed container left behind", err)
+		}
+		if _, err := m.run(ctx, "volume", "inspect", name(m.Config)+"-home"); err != nil {
+			t.Fatal("home lost", err)
+		}
+	}
+	t.Setenv("RELAY_PODMAN_RELABEL", m.Config.Project)
 	for i := 0; i < 2; i++ {
 		if err = m.Create(ctx); err != nil {
 			// This disposable fixture has a fixed entrypoint and no credentials.

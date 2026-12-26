@@ -25,7 +25,7 @@ end run`
 	for _, terminal := range []struct {
 		name string
 		args []string
-	}{{"gnome-terminal", []string{"--"}}, {"konsole", []string{"-e"}}, {"xterm", []string{"-e"}}} {
+	}{{"gnome-terminal", []string{"--"}}, {"konsole", []string{"-e"}}, {"xterm", []string{"-e"}}, {"kitty", nil}} {
 		path, err := exec.LookPath(terminal.name)
 		if err != nil {
 			continue

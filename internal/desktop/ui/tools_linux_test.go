@@ -63,28 +63,34 @@ func TestDesktopTools(t *testing.T) {
 	if !strings.Contains(string(wizardRequest(t, a, "/api/pick-project", struct{}{}, 200)), "/project name") {
 		t.Fatal("folder path lost")
 	}
-	write("xterm", `printf '%s\n' "$@" > "$OUTPUT.tmp" && /bin/mv "$OUTPUT.tmp" "$OUTPUT"`)
-	output := filepath.Join(dir, "args")
-	t.Setenv("OUTPUT", output)
-	if StartTerminal("relay", "../demo", "new", "api", dir) == nil {
-		t.Fatal("unsafe ID")
-	}
-	if err := StartTerminal("relay app", "demo", "resume", "api", dir); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		b, err := os.ReadFile(output)
-		if err == nil {
-			if string(b) != "-e\nrelay app\n--terminal\ndemo\nresume\napi\n--profiles-root\n"+dir+"\n" {
-				t.Fatalf("argv: %q", b)
-			}
-			break
+	for _, terminal := range []string{"kitty", "xterm"} {
+		write(terminal, `printf '%s\n' "$@" > "$OUTPUT.tmp" && /bin/mv "$OUTPUT.tmp" "$OUTPUT"`)
+		output := filepath.Join(dir, terminal+"-args")
+		t.Setenv("OUTPUT", output)
+		if StartTerminal("relay", "../demo", "new", "api", dir) == nil {
+			t.Fatal("unsafe ID")
 		}
-		if time.Now().After(deadline) {
+		if err := StartTerminal("relay app", "demo", "resume", "api", dir); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			b, err := os.ReadFile(output)
+			if err == nil {
+				prefix := ""
+				if terminal == "xterm" {
+					prefix = "-e\n"
+				}
+				if string(b) != prefix+"relay app\n--terminal\ndemo\nresume\napi\n--profiles-root\n"+dir+"\n" {
+					t.Fatalf("argv: %q", b)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 }
 

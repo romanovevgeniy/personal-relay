@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,8 +38,11 @@ func TestIsolationIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer exec.Command("docker", "volume", "rm", "-f", name(m.Config)+"-home").Run()
-	defer exec.Command("docker", "rm", "-f", name(m.Config)).Run()
+	defer m.command(t.Context(), "volume", "rm", "-f", name(m.Config)+"-home").Run()
+	defer m.command(t.Context(), "rm", "-f", name(m.Config)).Run()
+	if IsPodman(m.Docker) {
+		t.Setenv("RELAY_PODMAN_RELABEL", m.Config.Project)
+	}
 	if e = m.Create(ctx); e != nil {
 		t.Fatal(e)
 	}
@@ -61,7 +63,7 @@ func TestIsolationIntegration(t *testing.T) {
 		e := m.Exec(ctx, nil, &out, &out, args...)
 		return out.String(), e
 	}
-	if _, e = exec.CommandContext(ctx, "docker", "exec", "-d", name(m.Config), "/usr/local/bin/xdg-open", "about:blank").CombinedOutput(); e != nil {
+	if _, e = m.command(ctx, "exec", "-d", name(m.Config), "/usr/local/bin/xdg-open", "about:blank").CombinedOutput(); e != nil {
 		t.Fatal(e)
 	}
 	browserReady := false
@@ -207,7 +209,7 @@ except socket.gaierror: pass
 	if out, e = run("cat", "/home/relay/state"); e != nil || strings.TrimSpace(out) != "preserved" {
 		t.Fatalf("lost state: %q %v", out, e)
 	}
-	if _, e = exec.CommandContext(ctx, "docker", "restart", name(m.Config)).CombinedOutput(); e != nil {
+	if _, e = m.command(ctx, "restart", name(m.Config)).CombinedOutput(); e != nil {
 		t.Fatal(e)
 	}
 	if out, e = run("cat", filepath.Join("/home/relay", "state")); e != nil || strings.TrimSpace(out) != "preserved" {
@@ -221,7 +223,7 @@ except socket.gaierror: pass
 
 	// Reuse the test volume with a stopped container so the extra mount
 	// must be rejected before Create can start the worker.
-	if err := exec.CommandContext(ctx, "docker", "rm", "-f", name(m.Config)).Run(); err != nil {
+	if err := m.command(ctx, "rm", "-f", name(m.Config)).Run(); err != nil {
 		t.Fatal(err)
 	}
 	args, err := runArgs(m.Config)
@@ -230,13 +232,13 @@ except socket.gaierror: pass
 	}
 	// Replace "run -d" with "create" and add a third test directory.
 	args = append([]string{"create", "--mount", "type=bind,src=" + t.TempDir() + ",dst=/extra"}, args[2:]...)
-	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
+	if out, err := m.command(ctx, m.workerArgs(args)...).CombinedOutput(); err != nil {
 		t.Fatalf("create extra mount fixture: %v %s", err, out)
 	}
 	if err := m.Create(ctx); err == nil || err.Error() != "unsafe worker configuration" {
 		t.Fatalf("expected refusal of extra mount, got %v", err)
 	}
-	state, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.State.Status}}", name(m.Config)).Output()
+	state, err := m.command(ctx, "inspect", "--format", "{{.State.Status}}", name(m.Config)).Output()
 	if err != nil || strings.TrimSpace(string(state)) != "created" {
 		t.Fatalf("unexpected worker state: %q %v", state, err)
 	}
