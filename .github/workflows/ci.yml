@@ -156,6 +156,18 @@ jobs:
           grep -q '^--- PASS: TestPackagedWorkerRuntimeIntegration ' reports/packaged.log
           ./dist/relay-desktop cli doctor | tee reports/doctor.txt
           grep -q '^Podman: ' reports/doctor.txt
+      - name: Worker isolation and crash recovery
+        env:
+          RELAY_WORKER_IMAGE: localhost/relay-desktop-worker:test
+          RELAY_TEST_ISOLATION: "1"
+        run: |
+          context=$(mktemp -d)
+          mkdir "$context/deploy"
+          cp -R deploy/worker "$context/deploy/"
+          CGO_ENABLED=0 go build -trimpath -o "$context/relay-worker" ./cmd/relay-worker
+          podman build -t "$RELAY_WORKER_IMAGE" -f "$context/deploy/worker/Dockerfile" "$context"
+          go test -race -count=1 -v ./internal/desktop/runtime -run '^TestIsolationIntegration$' 2>&1 | tee reports/isolation.log
+          grep -q '^--- PASS: TestIsolationIntegration ' reports/isolation.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

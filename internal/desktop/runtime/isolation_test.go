@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,7 +119,9 @@ else:
 	}
 	t.Logf("Chromium sandbox mode: %s", strings.TrimSpace(mode))
 
-	if out, e := run("python3", "-c", `import socket
+	checkIsolation := func(stage string) {
+		t.Helper()
+		if out, e := run("python3", "-c", `import socket
 for family,addr in [(socket.AF_INET,('1.1.1.1',443)),(socket.AF_INET6,('2606:4700:4700::1111',443))]:
  s=socket.socket(family);s.settimeout(1)
  try: s.connect(addr);raise RuntimeError('direct egress succeeded')
@@ -127,8 +130,10 @@ for family,addr in [(socket.AF_INET,('1.1.1.1',443)),(socket.AF_INET6,('2606:470
 try: socket.getaddrinfo('example.com',443);raise RuntimeError('DNS succeeded')
 except socket.gaierror: pass
 `); e != nil {
-		t.Fatalf("direct network: %v %s", e, out)
+			t.Fatalf("%s: direct network: %v %s", stage, e, out)
+		}
 	}
+	checkIsolation("initial")
 	var out string
 	// A controlled local executable exercises only session flags and locking; no installer or provider.
 	if out, e = run("sh", "-c", `mkdir -p /home/relay/.local/bin; printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" > /home/relay/last-args' 'while [ ! -e /home/relay/stop ]; do sleep 0.1; done' > /home/relay/.local/bin/claude; chmod 700 /home/relay/.local/bin/claude`); e != nil {
@@ -163,26 +168,58 @@ except socket.gaierror: pass
 	if out, e = run("cat", "/home/relay/last-args"); e != nil || strings.TrimSpace(out) != "--resume "+sessionID {
 		t.Fatalf("wrong resume arguments: %q %v", out, e)
 	}
-	fixture := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "controlled fixture") }))
-	defer fixture.Close()
+	startedPost := make(chan struct{})
+	canceledPost := make(chan struct{})
+	var posts atomic.Int32
+	fixture := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if posts.Add(1) != 1 {
+				http.Error(w, "unexpected replay", 409)
+				return
+			}
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				return
+			}
+			close(startedPost)
+			select {
+			case <-r.Context().Done():
+				close(canceledPost)
+			case <-ctx.Done():
+			}
+			return
+		}
+		io.WriteString(w, "controlled fixture")
+	}))
+	defer func() {
+		// Release a blocked fixture even when the test fails mid-request.
+		cancel()
+		fixture.Close()
+	}()
 	if resp, e := fixture.Client().Get(fixture.URL); e != nil {
 		t.Fatal(e)
 	} else {
 		resp.Body.Close()
 	}
-	rw, e := m.Attach(ctx)
-	if e != nil {
-		t.Fatal(e)
-	}
-	s, e := bridge.New(rw, true, func(ctx context.Context, r bridge.Request) (net.Conn, error) {
-		if r.Kind != "connect" || r.Target != "fixture.test:443" {
-			return nil, io.EOF
+	attach := func() (*bridge.Session, io.Closer) {
+		t.Helper()
+		rw, e := m.Attach(ctx)
+		if e != nil {
+			t.Fatal(e)
 		}
-		return (&net.Dialer{}).DialContext(ctx, "tcp", fixture.Listener.Addr().String())
-	})
-	if e != nil {
-		t.Fatal(e)
+		s, e := bridge.New(rw, true, func(ctx context.Context, r bridge.Request) (net.Conn, error) {
+			if r.Kind != "connect" || r.Target != "fixture.test:443" {
+				return nil, io.EOF
+			}
+			return (&net.Dialer{}).DialContext(ctx, "tcp", fixture.Listener.Addr().String())
+		})
+		if e != nil {
+			rw.Close()
+			t.Fatal(e)
+		}
+		return s, rw
 	}
+	s, _ := attach()
+	defer s.Close()
 	browser, err := s.Open(ctx, bridge.Request{Kind: "local", Target: "browser"})
 	if err != nil {
 		t.Fatal("browser bridge:", err)
@@ -196,35 +233,85 @@ except socket.gaierror: pass
 		t.Fatalf("noVNC websocket handshake: %v", err)
 	}
 	browser.Close()
-	for i := 0; i < 30; i++ {
-		out, e = run("curl", "-sk", "--noproxy", "", "-x", "http://127.0.0.1:3128", "--max-time", "2", "https://fixture.test/")
-		if e == nil {
-			break
+	checkForwarding := func() {
+		t.Helper()
+		var out string
+		var e error
+		for i := 0; i < 30; i++ {
+			out, e = run("curl", "-sk", "--noproxy", "", "-x", "http://127.0.0.1:3128", "--max-time", "2", "https://fixture.test/")
+			if e == nil {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
 		}
-		time.Sleep(200 * time.Millisecond)
+		if e != nil || out != "controlled fixture" {
+			t.Fatalf("forwarding failed: %v %q", e, out)
+		}
 	}
-	if e != nil || out != "controlled fixture" {
-		s.Close()
-		t.Fatalf("forwarding failed: %v %q", e, out)
-	}
+	checkForwarding()
 	if out, e = run("sh", "-c", "printf preserved > /home/relay/state"); e != nil {
 		t.Fatalf("write state: %v %s", e, out)
 	}
-	s.Close()
-	if out, e = run("python3", "-c", `import socket
-for family,addr in [(socket.AF_INET,('1.1.1.1',443)),(socket.AF_INET6,('2606:4700:4700::1111',443))]:
- s=socket.socket(family);s.settimeout(1)
- try: s.connect(addr);raise RuntimeError('direct egress succeeded after disconnect')
- except OSError: pass
- finally: s.close()
-try: socket.getaddrinfo('example.com',443);raise RuntimeError('DNS succeeded after disconnect')
-except socket.gaierror: pass
-`); e != nil {
-		t.Fatalf("network after disconnect: %v %s", e, out)
+	checkDisconnected := func(stage string) {
+		t.Helper()
+		checkIsolation(stage)
+		if _, err := run("curl", "-sk", "--noproxy", "", "-x", "http://127.0.0.1:3128", "--max-time", "2", "https://fixture.test/"); err == nil {
+			t.Fatalf("%s: forwarding still active", stage)
+		}
 	}
-	if _, e = run("curl", "-sk", "--noproxy", "", "-x", "http://127.0.0.1:3128", "--max-time", "2", "https://fixture.test/"); e == nil {
-		t.Fatal("forwarding survived bridge close")
+	// Drop the real worker while an acknowledged POST is waiting for a response.
+	// Only the disposable test container's relay-worker process is targeted.
+	postResult := make(chan error, 1)
+	go func() {
+		_, err := run("curl", "-sk", "--noproxy", "", "-x", "http://127.0.0.1:3128", "--max-time", "30", "--data", "fixture", "https://fixture.test/")
+		postResult <- err
+	}()
+	select {
+	case <-startedPost:
+	case err := <-postResult:
+		t.Fatalf("POST stopped before reaching fixture: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("POST did not reach fixture")
 	}
+	if _, err := run("pkill", "-KILL", "-x", "relay-worker"); err != nil {
+		t.Fatal("stop test worker:", err)
+	}
+	deadline, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	for label, ch := range map[string]<-chan struct{}{"bridge": s.Done(), "POST": canceledPost} {
+		select {
+		case <-ch:
+		case <-deadline.Done():
+			t.Fatalf("%s remained open after crash", label)
+		}
+	}
+	select {
+	case err := <-postResult:
+		if err == nil {
+			t.Fatal("interrupted POST appeared successful")
+		}
+	case <-deadline.Done():
+		t.Fatal("POST client did not exit")
+	}
+	checkDisconnected("worker crash")
+	recovered, transport := attach()
+	defer recovered.Close()
+	checkForwarding()
+	// Drop the host transport without asking the bridge to shut down.
+	if err := transport.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-recovered.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("bridge survived host transport loss")
+	}
+	checkDisconnected("host transport loss")
+	reconnected, _ := attach()
+	defer reconnected.Close()
+	checkForwarding()
+	reconnected.Close()
+	checkDisconnected("clean disconnect")
 	if out, e = run("cat", "/home/relay/state"); e != nil || strings.TrimSpace(out) != "preserved" {
 		t.Fatalf("lost state: %q %v", out, e)
 	}
@@ -234,6 +321,14 @@ except socket.gaierror: pass
 	if out, e = run("cat", filepath.Join("/home/relay", "state")); e != nil || strings.TrimSpace(out) != "preserved" {
 		t.Fatalf("lost state on restart: %q %v", out, e)
 	}
+	checkDisconnected("container restart")
+	restarted, _ := attach()
+	defer restarted.Close()
+	checkForwarding()
+	if posts.Load() != 1 {
+		t.Fatal("interrupted POST replayed")
+	}
+	restarted.Close()
 	if resp, e := fixture.Client().Get(fixture.URL); e != nil {
 		t.Fatal("host networking affected:", e)
 	} else {

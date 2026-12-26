@@ -16,7 +16,7 @@
 
 ```bash
 RELAY_ENGINE=podman RELAY_TEST_ISOLATION=1 RELAY_WORKER_IMAGE=localhost/personal-relay-worker:desktop-v1 \
-  go test -count=1 -v ./internal/desktop/runtime -run '^TestIsolationIntegration$'
+  go test -race -count=1 -v ./internal/desktop/runtime -run '^TestIsolationIntegration$'
 ```
 
 ## Подготовка
