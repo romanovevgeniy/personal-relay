@@ -52,6 +52,15 @@ func TestPodmanIsolation(t *testing.T) {
 	check(bad, false)
 }
 
+func TestPodmanEntrypoint(t *testing.T) {
+	for _, raw := range []string{`"/usr/local/bin/start.sh"`, `["/usr/local/bin/start.sh"]`} {
+		var entry workerEntrypoint
+		if err := json.Unmarshal([]byte(raw), &entry); err != nil || len(entry) != 1 || entry[0] != "/usr/local/bin/start.sh" {
+			t.Fatal(raw, entry, err)
+		}
+	}
+}
+
 func TestLocalPodmanWorker(t *testing.T) {
 	if os.Getenv("RELAY_TEST_PODMAN") != "1" {
 		t.Skip("requires local Podman and Alpine")
@@ -89,7 +98,9 @@ ENTRYPOINT ["/usr/local/bin/start.sh"]
 	defer m.run(ctx, "rm", "-t", "0", "-f", name(m.Config))
 	for i := 0; i < 2; i++ {
 		if err = m.Create(ctx); err != nil {
-			t.Fatal("create", err)
+			// This disposable fixture has a fixed entrypoint and no credentials.
+			details, _ := m.run(ctx, "inspect", "--format", "{{json .Config.Entrypoint}} {{json .HostConfig.Tmpfs}} {{.HostConfig.UsernsMode}} {{.HostConfig.PidMode}} {{.HostConfig.IpcMode}} {{json .EffectiveCaps}} {{json .BoundingCaps}} {{json .HostConfig.CapDrop}}", name(m.Config))
+			t.Fatalf("create: %v; isolation fields: %s", err, details)
 		}
 		if err = m.Inspect(ctx); err != nil {
 			t.Fatal(err)

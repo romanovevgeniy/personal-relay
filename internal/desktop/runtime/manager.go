@@ -64,9 +64,27 @@ type inspect struct {
 	State                       struct{ Running bool }
 	NetworkSettings             struct{ Ports map[string]json.RawMessage }
 }
+
+// Podman 4 serializes the entrypoint as one string. Never split shell words:
+// the same exact single-path check applies to both representations.
+type workerEntrypoint []string
+
+func (entry *workerEntrypoint) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		var path string
+		if err := json.Unmarshal(b, &path); err != nil {
+			return err
+		}
+		*entry = workerEntrypoint{path}
+		return nil
+	}
+	return json.Unmarshal(b, (*[]string)(entry))
+}
+
 type inspectConfig struct {
 	Image, User, WorkingDir string
-	Entrypoint, Cmd, Env    []string
+	Entrypoint              workerEntrypoint
+	Cmd, Env                []string
 	Labels                  map[string]string
 }
 type hostConfig struct {
