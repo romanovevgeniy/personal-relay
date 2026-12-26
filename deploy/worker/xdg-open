@@ -5,7 +5,48 @@ case "$1" in
  https://*|http://127.0.0.1:*|http://localhost:*|about:blank) ;;
  *) exit 2 ;;
 esac
-# Incognito and a temporary profile keep browser authentication out of the home volume.
+
+# Landlock is an additional filesystem boundary for the compatibility mode.
+# Applying it before Chromium sets up user namespaces can block that setup.
+restrict_files() {
+  local ro=execute,read-file,read-dir
+  local rw=read-file,read-dir,write-file,remove-dir,remove-file,make-dir,make-reg,make-sock,make-fifo,make-sym
+  local rights="execute,$rw,make-char,make-block" right dir
+  for right in refer truncate; do
+    if setpriv --landlock-access "fs:$right" /usr/bin/true; then
+      rights+=",$right"
+      rw+=",$right"
+    fi
+  done
+  browser+=(/usr/bin/setpriv --landlock-access "fs:$rights")
+  for dir in /usr /etc /proc /sys /var; do
+    browser+=(--landlock-rule "path-beneath:$ro:$dir")
+  done
+  for dir in "$profile" /dev; do
+    browser+=(--landlock-rule "path-beneath:$rw:$dir")
+  done
+}
+
+export PATH=/usr/bin:/bin
+umask 077
 profile="$(mktemp -d /tmp/relay-browser.XXXXXX)"
-( chromium --no-sandbox --disable-setuid-sandbox --proxy-server=http://127.0.0.1:3128 --incognito --no-first-run --no-default-browser-check --disable-dev-shm-usage --user-data-dir="$profile" -- "$@" || true; rm -rf "$profile" ) </dev/null >/dev/null 2>&1 &
+(
+  trap 'rm -rf -- "$profile"' EXIT
+  cd "$profile"
+  ulimit -c 0
+  browser=(/usr/bin/env -i PATH="$PATH" HOME="$profile" TMPDIR="$profile" DISPLAY=:99 LANG=C.UTF-8)
+  flags=(--disable-setuid-sandbox --proxy-server=http://127.0.0.1:3128
+    --no-first-run --no-default-browser-check --disable-dev-shm-usage)
+  # Only probe a blank page. Never replay a sign-in URL or retry a failed ruleset.
+  timeout -k 1 6 "${browser[@]}" /usr/bin/chromium "${flags[@]}" --headless \
+      --user-data-dir="$profile/probe" --dump-dom about:blank 2>"$profile/probe.log" || {
+    case $? in 124|125|126|127|137) exit 1 ;; esac
+    grep -Eq 'No usable sandbox|Failed to move to new namespace|Zygote process exited prematurely|Failed to unshare namespaces' "$profile/probe.log" || exit 1
+    if setpriv --landlock-access fs:execute --landlock-rule path-beneath:execute:/usr /usr/bin/true; then
+      restrict_files
+    fi
+    flags+=(--no-sandbox)
+  }
+  "${browser[@]}" /usr/bin/chromium "${flags[@]}" --incognito --user-data-dir="$profile/session" -- "$1"
+) 9>&- </dev/null >/dev/null 2>&1 &
 exit 0

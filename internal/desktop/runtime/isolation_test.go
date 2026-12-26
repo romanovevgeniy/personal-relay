@@ -95,9 +95,28 @@ if not Path("/usr/share/doc/novnc/copyright").is_file():
 		t.Fatalf("noVNC client: %v %s", err, out)
 	}
 	time.Sleep(2 * time.Second)
-	if _, e = run("pgrep", "-f", "/usr/lib/chromium/chromium.*--incognito"); e != nil {
-		t.Fatal("Chromium did not remain running")
+	// Report only the selected mode, never the browser arguments or environment.
+	mode, err := run("python3", "-c", `from pathlib import Path
+for proc in Path("/proc").glob("[0-9]*"):
+    try:
+        argv = (proc / "cmdline").read_bytes().split(b"\x00")
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        continue
+    if argv[0] != b"/usr/lib/chromium/chromium" or b"--incognito" not in argv:
+        continue
+    if any(arg.startswith(b"--type=") for arg in argv):
+        continue
+    if b"--proxy-server=http://127.0.0.1:3128" not in argv:
+        raise SystemExit("missing browser proxy")
+    print("compatibility" if b"--no-sandbox" in argv else "native requested")
+    break
+else:
+    raise SystemExit("Chromium did not remain running")
+`)
+	if err != nil {
+		t.Fatalf("browser mode check failed: %v", err)
 	}
+	t.Logf("Chromium sandbox mode: %s", strings.TrimSpace(mode))
 
 	if out, e := run("python3", "-c", `import socket
 for family,addr in [(socket.AF_INET,('1.1.1.1',443)),(socket.AF_INET6,('2606:4700:4700::1111',443))]:
